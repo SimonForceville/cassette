@@ -194,9 +194,23 @@ struct CollectionContextMenuModifier: ViewModifier {
     let favoriteType: FavoriteType?
     let onEdit: (() -> Void)?
     let onDelete: (() -> Void)?
+    /// Fetches the tracks on demand when `songs` is empty, so list rows — which never load a
+    /// playlist's tracks up front — still offer Play / Shuffle / Play Next / Add to Queue.
+    var songLoader: (() async throws -> [DisplayableSong])? = nil
 
     @Environment(\.appContainer) private var container
     @State private var showPinLimitAlert = false
+
+    /// The tracks a play action works on: the pre-loaded ones, else whatever the loader returns.
+    /// Nil when neither is available, which hides the play actions altogether.
+    private var resolveSongs: (() async -> [DisplayableSong])? {
+        if !songs.isEmpty {
+            let songs = songs
+            return { songs }
+        }
+        guard let songLoader else { return nil }
+        return { (try? await songLoader()) ?? [] }
+    }
 
     private var isPinned: Bool {
         container?.pinService.isPinned(itemType: itemType, itemId: itemId) == true
@@ -210,9 +224,11 @@ struct CollectionContextMenuModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contextMenu {
-                if !songs.isEmpty {
+                if let resolveSongs {
                     Button {
                         Task {
+                            let songs = await resolveSongs()
+                            guard !songs.isEmpty else { return }
                             do {
                                 try await container?.playerService.play(tracks: songs, startIndex: 0)
                             } catch {
@@ -225,6 +241,8 @@ struct CollectionContextMenuModifier: ViewModifier {
 
                     Button {
                         Task {
+                            let songs = await resolveSongs()
+                            guard !songs.isEmpty else { return }
                             do {
                                 try await container?.playerService.playShuffled(tracks: songs)
                             } catch {
@@ -236,13 +254,21 @@ struct CollectionContextMenuModifier: ViewModifier {
                     }
 
                     Button {
-                        Task { await container?.playerService.playNext(songs) }
+                        Task {
+                            let songs = await resolveSongs()
+                            guard !songs.isEmpty else { return }
+                            await container?.playerService.playNext(songs)
+                        }
                     } label: {
                         Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
                     }
 
                     Button {
-                        Task { await container?.playerService.addToQueue(songs) }
+                        Task {
+                            let songs = await resolveSongs()
+                            guard !songs.isEmpty else { return }
+                            await container?.playerService.addToQueue(songs)
+                        }
                     } label: {
                         Label("Add to Queue", systemImage: "text.append")
                     }
@@ -498,7 +524,9 @@ extension View {
 
     /// - Parameters:
     ///   - coverImage: Pre-loaded image from ArtworkImageCache. Pass nil to show a placeholder.
-    ///   - songs: Pre-loaded tracks. Pass `[]` (default) on list rows to hide play actions.
+    ///   - songs: Pre-loaded tracks. Pass `[]` (default) on list rows to hide play actions,
+    ///     unless `songLoader` is given.
+    ///   - songLoader: Fetches the tracks when a play action is chosen and `songs` is empty.
     ///   - favoriteType: Pass `.album` for albums; `nil` for playlists (not supported by Subsonic).
     func collectionContextMenu(
         itemType: PinnedItemType,
@@ -510,7 +538,8 @@ extension View {
         songs: [DisplayableSong] = [],
         favoriteType: FavoriteType? = nil,
         onEdit: (() -> Void)? = nil,
-        onDelete: (() -> Void)? = nil
+        onDelete: (() -> Void)? = nil,
+        songLoader: (() async throws -> [DisplayableSong])? = nil
     ) -> some View {
         modifier(CollectionContextMenuModifier(
             itemType: itemType,
@@ -522,7 +551,8 @@ extension View {
             songs: songs,
             favoriteType: favoriteType,
             onEdit: onEdit,
-            onDelete: onDelete
+            onDelete: onDelete,
+            songLoader: songLoader
         ))
     }
 
