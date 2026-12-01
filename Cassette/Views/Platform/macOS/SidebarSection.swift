@@ -51,6 +51,27 @@ nonisolated enum SidebarSection: String, Hashable, Identifiable, CaseIterable {
     }
 }
 
+// MARK: - Hiding sections
+
+extension SidebarSection {
+    /// UserDefaults key of the sections hidden from the sidebar, stored as comma-separated raw
+    /// values so `@AppStorage` can hold it.
+    static let hiddenSectionsKey = "cassette.sidebar.hiddenSections"
+
+    /// Every section but Home, which stays: it is where the window opens and where the sidebar
+    /// falls back to when the section on screen gets hidden.
+    static var hideable: [SidebarSection] { allCases.filter { $0 != .home } }
+
+    static func decodeHidden(_ raw: String) -> Set<SidebarSection> {
+        Set(raw.split(separator: ",").compactMap { SidebarSection(rawValue: String($0)) })
+            .subtracting([.home])
+    }
+
+    static func encodeHidden(_ sections: Set<SidebarSection>) -> String {
+        sections.subtracting([.home]).map(\.rawValue).sorted().joined(separator: ",")
+    }
+}
+
 nonisolated enum SidebarDestination: Hashable {
     case section(SidebarSection)
     case pinned(String) // PinnedItem.id — "{type}:{itemId}"

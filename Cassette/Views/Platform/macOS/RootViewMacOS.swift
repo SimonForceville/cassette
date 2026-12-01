@@ -19,6 +19,9 @@ struct RootViewMacOS: View {
     @State private var isShowingFullPlayer = false
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     @State private var navigationPath = NavigationPath()
+    @AppStorage(SidebarSection.hiddenSectionsKey) private var hiddenSectionsRaw = ""
+
+    private var hiddenSections: Set<SidebarSection> { SidebarSection.decodeHidden(hiddenSectionsRaw) }
 
     var body: some View {
         commandHandlers(mainContent)
@@ -75,6 +78,13 @@ struct RootViewMacOS: View {
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .onChange(of: selection) { _, _ in
             if isShowingFullPlayer { withAnimation { isShowingFullPlayer = false } }
+        }
+        .onChange(of: hiddenSectionsRaw) { _, _ in
+            // The section on screen was just hidden in Settings: don't leave the detail showing
+            // a page the sidebar no longer lists.
+            if case .section(let section) = selection, hiddenSections.contains(section) {
+                selection = .section(.home)
+            }
         }
     }
 
@@ -204,6 +214,7 @@ struct RootViewMacOS: View {
                 sidebarRow(.wrapped)
             }
 
+            // Kept even when every library row is hidden: the folder scope picker lives here.
             Section("Library") {
                 // Renders nothing unless the server exposes more than one library.
                 MusicFolderScopePicker()
@@ -238,9 +249,12 @@ struct RootViewMacOS: View {
         .onChange(of: pinnedItems.count) { _, _ in localPinnedItems = pinnedItems }
     }
 
+    @ViewBuilder
     private func sidebarRow(_ section: SidebarSection) -> some View {
-        Label(section.displayLabel, systemImage: section.systemImage)
-            .tag(SidebarDestination.section(section))
+        if !hiddenSections.contains(section) {
+            Label(section.displayLabel, systemImage: section.systemImage)
+                .tag(SidebarDestination.section(section))
+        }
     }
 
     @ViewBuilder
