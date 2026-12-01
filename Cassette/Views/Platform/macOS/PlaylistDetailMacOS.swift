@@ -161,6 +161,12 @@ struct PlaylistDetailMacOS: View {
                         onReorder: (vm.isOffline || !vm.canReorder) ? nil : { source, dest in
                             Task { await vm.moveTracks(from: source, to: dest) }
                         },
+                        // macOS has no swipe, so without this the right-click menu was the only
+                        // way to remove a track — and it never offered to. removeTrack maps a
+                        // display index under a sort back to the playlist's own index.
+                        onContextRemove: vm.isOffline ? nil : { index in
+                            Task { await vm.removeTrack(at: index) }
+                        },
                         onAddToPlaylist: { song in songToAddToPlaylist = song }
                     )
                 } else {
