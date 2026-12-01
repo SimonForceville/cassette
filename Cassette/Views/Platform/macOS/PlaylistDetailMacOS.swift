@@ -5,6 +5,7 @@
 
 #if os(macOS)
 import OSLog
+import SwiftData
 import SwiftSonic
 import SwiftUI
 
@@ -19,6 +20,8 @@ struct PlaylistDetailMacOS: View {
         self.name = name
         self.coverArtId = coverArtId
         self.showBackButton = showBackButton
+        let pinnedId = "\(PinnedItemType.playlist.rawValue):\(playlistId)"
+        _pinnedMatches = Query(filter: #Predicate<PinnedItem> { $0.id == pinnedId })
     }
 
     @Environment(\.appContainer) private var container
@@ -30,6 +33,10 @@ struct PlaylistDetailMacOS: View {
     @State private var showEditSheet = false
     @State private var showAddMusic = false
     @State private var songToAddToPlaylist: DisplayableSong?
+    /// Observed rather than asked of PinService, so the toolbar pin flips the moment the
+    /// sidebar's Pinned section changes — from here or from anywhere else.
+    @Query private var pinnedMatches: [PinnedItem]
+    private var isPinned: Bool { !pinnedMatches.isEmpty }
 
     var body: some View {
         Group {
@@ -209,6 +216,28 @@ struct PlaylistDetailMacOS: View {
         await vm?.load()
     }
 
+    private func togglePin() {
+        guard let c = container else { return }
+        if isPinned {
+            c.pinService.unpin(itemType: .playlist, itemId: playlistId)
+            return
+        }
+        guard let serverId = c.serverState.activeServer?.id else { return }
+        do {
+            try c.pinService.pin(
+                itemType: .playlist,
+                itemId: playlistId,
+                displayName: vm.map { $0.name.isEmpty ? name : $0.name } ?? name,
+                displaySubtitle: "Playlist",
+                coverArtId: vm?.coverArtId ?? coverArtId,
+                serverId: serverId
+            )
+            c.toastService.showConfirmation(String(localized: "Pinned to Home"))
+        } catch {
+            c.toastService.showError(error.localizedDescription)
+        }
+    }
+
     private func deletePlaylistMacOS(purgeDownloads: Bool) async {
         guard let c = container else { return }
         do {
@@ -271,6 +300,20 @@ struct PlaylistDetailMacOS: View {
 
         ToolbarItem(placement: .primaryAction) {
             sortMenu
+        }
+        .cassetteSharedBackgroundVisibility(.hidden)
+
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                togglePin()
+            } label: {
+                Image(systemName: isPinned ? "pin.fill" : "pin")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .cassetteGlassButton(size: 28)
+            }
+            .buttonStyle(.borderless)
+            .help(isPinned ? "Unpin from Home" : "Pin to Home")
         }
         .cassetteSharedBackgroundVisibility(.hidden)
 
