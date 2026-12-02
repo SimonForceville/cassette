@@ -26,6 +26,31 @@ extension View {
     /// selection holds (not the song id: a playlist can hold the same song twice).
     func selectableSongRow(index: Int, song: DisplayableSong, onTap: @escaping () -> Void) -> some View {
         modifier(SelectableSongRow(index: index, song: song, onTap: onTap))
+            #if os(macOS)
+            .tag(index)
+            #endif
+    }
+
+    /// For a `ForEach(songs.indices, id: \.self)`, whose rows already carry their index as the
+    /// implicit tag. Leaves out the explicit `.tag`, which could make a library-sized List
+    /// resolve every row up front instead of lazily.
+    func selectableSongRowTaggedByForEach(index: Int, song: DisplayableSong, onTap: @escaping () -> Void) -> some View {
+        modifier(SelectableSongRow(index: index, song: song, onTap: onTap))
+    }
+}
+
+/// A List that is selectable on macOS (pair it with `songListSelection`) and plain elsewhere,
+/// for screens shared between the platforms.
+struct SelectableSongsList<Content: View>: View {
+    @Binding var selection: Set<Int>
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        #if os(macOS)
+        List(selection: $selection) { content }
+        #else
+        List { content }
+        #endif
     }
 }
 
@@ -49,7 +74,6 @@ private struct SelectableSongRow: ViewModifier {
                         .fill(Color.accentColor.opacity(0.22))
                 }
             }
-            .tag(index)
             .itemProvider { SongDrag.itemProvider(for: song) }
         #else
         content
@@ -188,6 +212,18 @@ extension View {
     }
 }
 
+private struct RowsFingerprint: Equatable {
+    let count: Int
+    let first: String?
+    let last: String?
+
+    init(_ songs: [DisplayableSong]) {
+        count = songs.count
+        first = songs.first?.id
+        last = songs.last?.id
+    }
+}
+
 private struct SongBatch: Identifiable {
     let id = UUID()
     let songs: [DisplayableSong]
@@ -217,7 +253,8 @@ private struct SongListSelection: ViewModifier {
             }
             .focusedValue(\.selectionDeleteCommand, deleteCommand)
             // Positions mean nothing once the rows change (a removal, a new sort, a reload).
-            .onChange(of: songs.map(\.id)) { selection.removeAll() }
+            // Compared by a cheap fingerprint: the Songs screen can hold the whole library.
+            .onChange(of: RowsFingerprint(songs)) { selection.removeAll() }
             .sheet(item: $batchToAdd) { batch in
                 AddToPlaylistSheet(songs: batch.songs)
             }

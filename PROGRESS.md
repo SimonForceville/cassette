@@ -7,9 +7,12 @@ right-click and ⌘⌫ act on the whole selection, selected rows drag onto a pla
 Playlist list: multi-select and multi-delete.
 
 ## Current state
-- Shared machinery in `Cassette/DesignSystem/Components/SongSelection.swift`.
-- Playlist detail and album detail are selectable. Builds clean; PlaylistSortAddMusicTests 6/6 pass.
-- Not yet: drop targets, the other song lists, the playlist list.
+- Shared machinery: `Cassette/DesignSystem/Components/SongSelection.swift` (songs) and `PlaylistSelection.swift` (playlists).
+- Selectable song lists: playlist detail, album detail, Songs, artist "best of". Favorites and Search keep click-to-play
+  (they mix songs with album/artist NavigationLink rows in one List).
+- Playlists screen (grid and list): click/⌘/⇧ select, ⌘A, Esc, double-click opens, multi-delete, multi queue.
+- Drop targets for dragged songs: playlist cells/rows, pinned playlists in the sidebar.
+- Builds clean (macOS). Tests: PlaylistSortAddMusicTests 6/6, PlaylistSelectionRulesTests 4/4. iOS not compiled here.
 
 ## Decisions (with reasons)
 - Selection holds row positions, not song ids: a playlist can hold the same song twice.
@@ -19,8 +22,13 @@ Playlist list: multi-select and multi-delete.
 - Removing more than one song asks first: no undo on the server.
 - Own selection highlight (accent 22%) because rows set `listRowBackground(.clear)`, which may hide the native one.
 
+- Playlists use a hand-rolled selection (not `List(selection:)`): the grid has no native one, and one code path
+  keeps grid and list identical; rows keep their own single-playlist context menu.
+- Songs screen uses the ForEach's implicit index tag (no explicit `.tag`), so a library-sized List stays lazy.
+
 ## Open questions
 - Does the native List highlight also show (double highlight)? Needs a look in the running app.
 
+
 ## Next concrete step
-Add `songDropTarget` to playlist rows/cells and sidebar pinned playlists.
+User tests the click-through list in the session report; then item 9 (drag playlist to Home) stacks on this branch.
