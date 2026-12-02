@@ -34,6 +34,8 @@ struct PlaylistSelectionContext {
     let open: (String) -> Void
     let requestDelete: (Set<String>) -> Void
     let enqueue: (Set<String>, _ playNext: Bool) -> Void
+    /// The drag for a cell: the whole selection when the cell is part of it.
+    let dragProvider: (String) -> NSItemProvider
 
     /// Whether a right-click on `id` should act on the whole selection.
     func isPartOfMultiSelection(_ id: String) -> Bool {
@@ -98,6 +100,7 @@ private struct SelectablePlaylistCell: ViewModifier {
                 // Simultaneous, so the first click of a double-click still selects at once
                 // instead of waiting out the double-click interval.
                 .simultaneousGesture(TapGesture(count: 2).onEnded { selection.open(id) })
+                .onDrag { selection.dragProvider(id) }
         } else {
             content
         }

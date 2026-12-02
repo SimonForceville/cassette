@@ -307,6 +307,13 @@ struct PlaylistListView: View {
             requestDelete: { ids in pendingDelete = ids },
             enqueue: { ids, playNext in
                 Task { await enqueue(ids: ordered.filter(ids.contains), playNext: playNext) }
+            },
+            dragProvider: { id in
+                let ids = selectedPlaylistIds.contains(id) ? Set(selectedPlaylistIds) : [id]
+                let dragged = vm.visiblePlaylists
+                    .filter { ids.contains($0.id) }
+                    .map { PlaylistDrag.Info(id: $0.id, name: $0.name, coverArtId: $0.coverArt) }
+                return PlaylistDrag.itemProvider(for: dragged)
             }
         )
         return PlaylistSelectionChrome(

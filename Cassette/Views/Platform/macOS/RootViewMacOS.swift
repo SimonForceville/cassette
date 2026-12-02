@@ -198,7 +198,9 @@ struct RootViewMacOS: View {
     private var sidebarContent: some View {
         List(selection: $selection) {
             Section {
+                // Dropping a playlist dragged from the Playlists screen here pins it.
                 sidebarRow(.home)
+                    .playlistPinDropTarget()
                 sidebarRow(.radio)
                 sidebarRow(.freshReleases)
                 sidebarRow(.wrapped)
