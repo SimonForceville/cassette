@@ -77,4 +77,8 @@ extension Notification.Name {
     static let cassetteNavigateToArtist   = Notification.Name("cassetteNavigateToArtist")
     static let cassetteNavigateToPlaylist = Notification.Name("cassetteNavigateToPlaylist")
     static let cassettePlaylistDeleted    = Notification.Name("cassette.playlistDeleted")
+    /// Back / Forward through the macOS detail column. Posted by the Go menu (⌘[ / ⌘]) and by
+    /// `MouseBackForward`; the macOS root view owns the navigation path.
+    static let cassetteNavigateBack       = Notification.Name("cassette.navigateBack")
+    static let cassetteNavigateForward    = Notification.Name("cassette.navigateForward")
 }
