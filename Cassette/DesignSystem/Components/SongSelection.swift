@@ -146,7 +146,16 @@ private struct SongDropTarget: ViewModifier {
 
     private func add(_ songs: [DisplayableSong], using container: AppContainer) async {
         do {
-            try await container.playlistService.addTracks(playlistId: playlistId, songs: songs.map { $0.asSong() })
+            let added = songs.map { $0.asSong() }
+            try await container.playlistService.addTracks(playlistId: playlistId, songs: added)
+            PlaylistUndo.registerAdd(
+                playlistId: playlistId,
+                playlistName: playlistName,
+                songs: added,
+                undoManager: PlaylistUndo.windowUndoManager(),
+                service: container.playlistService,
+                toastService: container.toastService
+            )
             container.toastService.showConfirmation(
                 songs.count == 1 ? "1 song added" : String(localized: "\(songs.count) songs added"),
                 subtitle: playlistName,
@@ -288,7 +297,7 @@ private struct SongListSelection: ViewModifier {
     }
 
     /// One row removes at once, like the menu item always did. Several ask first: a stray ⌘A ⌘⌫
-    /// would otherwise empty the playlist, and the server has no undo.
+    /// would otherwise empty the playlist. Undo can bring it back, but a prompt beats a surprise.
     private func requestRemoval(_ indices: Set<Int>) {
         guard !indices.isEmpty else { return }
         if indices.count == 1 {

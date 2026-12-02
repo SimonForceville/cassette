@@ -106,6 +106,11 @@ struct PlaylistDetailMacOS: View {
             }
             await vm?.load()
         }
+        // An undo or redo changed this playlist's songs behind the screen's back.
+        .onReceive(NotificationCenter.default.publisher(for: .cassettePlaylistContentsChanged)) { note in
+            guard note.userInfo?["playlistId"] as? String == playlistId else { return }
+            Task { await vm?.load() }
+        }
     }
 
     private func playlistContent(_ vm: PlaylistDetailViewModel) -> some View {

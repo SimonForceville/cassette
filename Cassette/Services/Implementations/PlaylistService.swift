@@ -224,6 +224,30 @@ actor PlaylistService: PlaylistServiceProtocol {
         }
     }
 
+    func removeAppendedTracks(playlistId: String, songIds: [String]) async throws -> Bool {
+        // Fresh, never the cache: the whole point is to notice an edit made since the add.
+        let fresh = try await client().getPlaylist(id: playlistId)
+        detailCache[playlistId] = fresh
+        let entry = fresh.entry ?? []
+        guard !songIds.isEmpty,
+              entry.count >= songIds.count,
+              entry.suffix(songIds.count).map(\.id) == songIds else {
+            listCache = nil
+            return false
+        }
+        try await removeTracks(playlistId: playlistId, indices: Array((entry.count - songIds.count)..<entry.count))
+        return true
+    }
+
+    func restoreTracks(playlistId: String, orderedSongIds: [String], restoredSongs: [Song]) async throws {
+        try await client().createPlaylist(playlistId: playlistId, songIds: orderedSongIds)
+        Logger.playlist.info("Restored \(orderedSongIds.count, privacy: .public) track(s) in playlist id=\(playlistId, privacy: .public)")
+        // Counts and durations changed, and the cached entries no longer match: the next read goes to the server.
+        detailCache[playlistId] = nil
+        listCache = nil
+        await syncDownloadedPlaylistAfterRestore(playlistId: playlistId, orderedSongIds: orderedSongIds, restoredSongs: restoredSongs)
+    }
+
     // MARK: - Offline sync
 
     private func syncDownloadedPlaylistAfterAdd(playlistId: String, addedSongs: [Song]) async {
@@ -239,7 +263,27 @@ actor PlaylistService: PlaylistServiceProtocol {
             return record.serverId
         }
         guard let serverId else { return }
-        for song in addedSongs {
+        startDownloads(of: addedSongs, serverId: serverId)
+    }
+
+    private func syncDownloadedPlaylistAfterRestore(playlistId: String, orderedSongIds: [String], restoredSongs: [Song]) async {
+        let serverId: UUID? = await MainActor.run { () -> UUID? in
+            let context = modelContainer.mainContext
+            let pid = playlistId
+            let descriptor = FetchDescriptor<DownloadedPlaylist>(
+                predicate: #Predicate { $0.playlistId == pid }
+            )
+            guard let record = try? context.fetch(descriptor).first else { return nil }
+            record.songIds = orderedSongIds
+            try? context.save()
+            return record.serverId
+        }
+        guard let serverId else { return }
+        startDownloads(of: restoredSongs, serverId: serverId)
+    }
+
+    private func startDownloads(of songs: [Song], serverId: UUID) {
+        for song in songs {
             Task { [weak self] in
                 try? await self?.downloadService.download(song: song, serverId: serverId)
             }

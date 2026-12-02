@@ -94,6 +94,8 @@ private final class PDPlaylistStub: PlaylistServiceProtocol {
     func addTracks(playlistId: String, songs: [Song]) async throws { throw URLError(.unknown) }
     func removeTracks(playlistId: String, indices: [Int]) async throws { throw URLError(.unknown) }
     func reorderTracks(playlistId: String, orderedSongIds: [String]) async throws { throw URLError(.unknown) }
+    func removeAppendedTracks(playlistId: String, songIds: [String]) async throws -> Bool { throw URLError(.unknown) }
+    func restoreTracks(playlistId: String, orderedSongIds: [String], restoredSongs: [Song]) async throws { throw URLError(.unknown) }
     func deletePlaylist(id: String, purgeDownloads: Bool) async throws { throw URLError(.unknown) }
 }
 

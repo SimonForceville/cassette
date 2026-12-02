@@ -12,7 +12,7 @@ import SwiftSonic
 
 /// Serves one playlist payload in a fixed server order; nothing else is reachable.
 @MainActor
-private final class PSLibraryStub: LibraryServiceProtocol {
+final class PSLibraryStub: LibraryServiceProtocol {
     var playlistResult: PlaylistWithSongs?
     func playlist(id: String) async throws -> PlaylistWithSongs {
         if let playlistResult { return playlistResult }
@@ -49,7 +49,7 @@ private final class PSLibraryStub: LibraryServiceProtocol {
 }
 
 @MainActor
-private final class PSDownloadStub: DownloadServiceProtocol {
+final class PSDownloadStub: DownloadServiceProtocol {
     nonisolated let progressStream: AsyncStream<[DownloadProgress]> = AsyncStream { $0.finish() }
     func downloadedURL(forSongId songId: String, serverId: UUID) async -> URL? { nil }
     func isDownloaded(songId: String, serverId: UUID) async -> Bool { false }
@@ -92,6 +92,8 @@ private final class PSPlaylistStub: PlaylistServiceProtocol {
     private(set) var removedIndices: [[Int]] = []
     func removeTracks(playlistId: String, indices: [Int]) async throws { removedIndices.append(indices) }
     func reorderTracks(playlistId: String, orderedSongIds: [String]) async throws {}
+    func removeAppendedTracks(playlistId: String, songIds: [String]) async throws -> Bool { true }
+    func restoreTracks(playlistId: String, orderedSongIds: [String], restoredSongs: [Song]) async throws {}
     func deletePlaylist(id: String, purgeDownloads: Bool) async throws {}
 }
 
@@ -134,7 +136,8 @@ struct PlaylistSortAddMusicTests {
             downloadService: PSDownloadStub(),
             playlistService: playlistService ?? PSPlaylistStub(),
             toastService: ToastService(),
-            serverState: state
+            serverState: state,
+            undoManagerProvider: { nil }
         )
         await vm.load()
         return (vm, { UserDefaults.standard.removeObject(forKey: "cassette.playlistSort.\(playlistId)") })

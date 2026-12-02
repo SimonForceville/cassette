@@ -24,8 +24,16 @@ final class AddToPlaylistViewModel {
     private let songs: [DisplayableSong]
     private let playlistService: any PlaylistServiceProtocol
     private let toastService: ToastService
+    /// The undo manager an add registers with; nil registers nothing (iOS).
+    private let undoManagerProvider: @MainActor () -> UndoManager?
 
-    init(songs: [DisplayableSong], playlistService: any PlaylistServiceProtocol, toastService: ToastService) {
+    init(
+        songs: [DisplayableSong],
+        playlistService: any PlaylistServiceProtocol,
+        toastService: ToastService,
+        undoManagerProvider: @escaping @MainActor () -> UndoManager? = { PlaylistUndo.windowUndoManager() }
+    ) {
+        self.undoManagerProvider = undoManagerProvider
         self.songs = songs
         self.playlistService = playlistService
         self.toastService = toastService
@@ -99,7 +107,16 @@ final class AddToPlaylistViewModel {
     private func performAdd(to playlist: Playlist) async -> AddToPlaylistResult {
         let songIds = songs.map(\.id)
         do {
-            try await playlistService.addTracks(playlistId: playlist.id, songs: songs.map { $0.asSong() })
+            let added = songs.map { $0.asSong() }
+            try await playlistService.addTracks(playlistId: playlist.id, songs: added)
+            PlaylistUndo.registerAdd(
+                playlistId: playlist.id,
+                playlistName: playlist.name,
+                songs: added,
+                undoManager: undoManagerProvider(),
+                service: playlistService,
+                toastService: toastService
+            )
             toastService.showConfirmation(
                 songs.count == 1 ? "1 song added" : String(localized: "\(songs.count) songs added"),
                 subtitle: playlist.name,

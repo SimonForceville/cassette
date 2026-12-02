@@ -67,6 +67,8 @@ final class PlaylistDetailViewModel {
     private let playlistService: any PlaylistServiceProtocol
     private let toastService: ToastService
     private let serverState: ServerState
+    /// The undo manager edits register with; nil registers nothing (iOS, and tests that do not look at undo).
+    private let undoManagerProvider: @MainActor () -> UndoManager?
 
     init(
         playlistId: String,
@@ -74,8 +76,10 @@ final class PlaylistDetailViewModel {
         downloadService: any DownloadServiceProtocol,
         playlistService: any PlaylistServiceProtocol,
         toastService: ToastService,
-        serverState: ServerState
+        serverState: ServerState,
+        undoManagerProvider: @escaping @MainActor () -> UndoManager? = { PlaylistUndo.windowUndoManager() }
     ) {
+        self.undoManagerProvider = undoManagerProvider
         self.playlistId = playlistId
         self.libraryService = libraryService
         self.downloadService = downloadService
@@ -272,8 +276,10 @@ final class PlaylistDetailViewModel {
         let previousOrder = playlistOrder
         playlistOrder.remove(at: playlistIndex)
         applySort()
+        let orderAfter = playlistOrder.map(\.id)
         do {
             try await playlistService.removeTracks(playlistId: playlistId, indices: [playlistIndex])
+            registerRemoveUndo(orderBefore: previousOrder.map(\.id), orderAfter: orderAfter, removed: [removed])
         } catch {
             playlistOrder = previousOrder
             applySort()
@@ -305,10 +311,13 @@ final class PlaylistDetailViewModel {
         }
         guard !playlistIndices.isEmpty else { return }
         let previousOrder = playlistOrder
+        let removed = playlistIndices.map { previousOrder[$0] }
         for index in playlistIndices.reversed() { playlistOrder.remove(at: index) }
         applySort()
+        let orderAfter = playlistOrder.map(\.id)
         do {
             try await playlistService.removeTracks(playlistId: playlistId, indices: playlistIndices)
+            registerRemoveUndo(orderBefore: previousOrder.map(\.id), orderAfter: orderAfter, removed: removed)
         } catch {
             playlistOrder = previousOrder
             applySort()
@@ -325,13 +334,37 @@ final class PlaylistDetailViewModel {
         let previousOrder = playlistOrder
         playlistOrder.move(fromOffsets: source, toOffset: destination)
         applySort()
+        let orderAfter = playlistOrder.map(\.id)
         do {
-            try await playlistService.reorderTracks(playlistId: playlistId, orderedSongIds: playlistOrder.map(\.id))
+            try await playlistService.reorderTracks(playlistId: playlistId, orderedSongIds: orderAfter)
+            PlaylistUndo.registerReorder(
+                playlistId: playlistId,
+                playlistName: name,
+                orderBefore: previousOrder.map(\.id),
+                orderAfter: orderAfter,
+                undoManager: undoManagerProvider(),
+                service: playlistService,
+                toastService: toastService
+            )
         } catch {
             playlistOrder = previousOrder
             applySort()
             Logger.playlist.error("PlaylistDetailViewModel: reorder failed: \(error)")
             toastService.showError("Failed to reorder tracks")
         }
+    }
+
+    /// Called once the server accepted a removal. `removed` are the rows taken out, in any order.
+    private func registerRemoveUndo(orderBefore: [String], orderAfter: [String], removed: [DisplayableSong]) {
+        PlaylistUndo.registerRemove(
+            playlistId: playlistId,
+            playlistName: name,
+            orderBefore: orderBefore,
+            orderAfter: orderAfter,
+            removed: removed.map { metadataById[$0.id] ?? $0.asSong() },
+            undoManager: undoManagerProvider(),
+            service: playlistService,
+            toastService: toastService
+        )
     }
 }
