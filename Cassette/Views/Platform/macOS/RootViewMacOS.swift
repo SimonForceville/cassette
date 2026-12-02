@@ -243,24 +243,32 @@ struct RootViewMacOS: View {
             .tag(SidebarDestination.section(section))
     }
 
+    private static func pinnedPlaceholderSymbol(for item: PinnedItem) -> String {
+        switch PinnedItemType(rawValue: item.itemType) {
+        case .album: "square.stack"
+        case .artist: "music.mic"
+        case .playlist, .none: "music.note.list"
+        }
+    }
+
     @ViewBuilder
     private func pinnedRow(_ item: PinnedItem) -> some View {
         Label {
             Text(item.displayName)
         } icon: {
+            let placeholder = Self.pinnedPlaceholderSymbol(for: item)
             if let coverArtId = item.coverArtId {
+                // Artists are round everywhere else in the app, so their pin is too.
+                let isArtist = item.itemType == PinnedItemType.artist.rawValue
                 CoverArtView(
                     id: coverArtId,
                     size: 22,
-                    cornerRadius: 3,
-                    placeholderSystemImage: item.itemType == PinnedItemType.album.rawValue
-                        ? "square.stack" : "music.note.list"
+                    cornerRadius: isArtist ? 11 : 3,
+                    placeholderSystemImage: placeholder
                 )
                 .frame(width: 22, height: 22)
             } else {
-                Image(systemName: item.itemType == PinnedItemType.album.rawValue
-                    ? "square.stack" : "music.note.list"
-                )
+                Image(systemName: placeholder)
             }
         }
         .contextMenu {
@@ -391,6 +399,13 @@ struct RootViewMacOS: View {
                 PlaylistDetailMacOS(
                     playlistId: item.itemId,
                     name: item.displayName,
+                    coverArtId: item.coverArtId,
+                    showBackButton: false
+                )
+            case .artist:
+                ArtistDetailMacOS(
+                    artistId: item.itemId,
+                    artistName: item.displayName,
                     coverArtId: item.coverArtId,
                     showBackButton: false
                 )

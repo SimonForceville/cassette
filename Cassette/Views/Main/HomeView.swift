@@ -97,6 +97,11 @@ struct HomeView: View {
                 predicate: #Predicate { $0.playlistId == itemId }
             )
             return (try? modelContext.fetch(descriptor).first) != nil
+        case .artist:
+            let descriptor = FetchDescriptor<DownloadedTrack>(
+                predicate: #Predicate { $0.artistId == itemId }
+            )
+            return (try? modelContext.fetch(descriptor).first) != nil
         case .none:
             return false
         }
@@ -412,6 +417,8 @@ private struct HomePinnedCard: View {
             .albumById(id: item.itemId, name: item.displayName, subtitle: item.displaySubtitle, coverArtId: item.coverArtId, hasZoomSource: true)
         case .playlist:
             .playlistById(id: item.itemId, name: item.displayName, coverArtId: item.coverArtId, hasZoomSource: true)
+        case .artist:
+            .artistById(id: item.itemId, name: item.displayName, coverArtId: item.coverArtId)
         case .none:
             .albumById(id: item.itemId, name: item.displayName, subtitle: item.displaySubtitle, coverArtId: item.coverArtId, hasZoomSource: true)
         }
@@ -423,6 +430,14 @@ private struct HomePinnedCard: View {
                 GeometryReader { geo in
                     if PinnedItemType(rawValue: item.itemType) == .playlist {
                         PlaylistCoverThumbnail(playlistId: item.itemId, serverId: item.serverId, coverArtId: item.coverArtId ?? item.itemId, title: item.displayName, size: geo.size.width)
+                    } else if PinnedItemType(rawValue: item.itemType) == .artist {
+                        CoverArtView(
+                            id: item.coverArtId ?? item.itemId,
+                            size: Int(geo.size.width * 2),
+                            placeholderSystemImage: "person.fill"
+                        )
+                        .frame(width: geo.size.width, height: geo.size.width)
+                        .clipShape(Circle())
                     } else {
                         CoverArtView(id: item.coverArtId ?? item.itemId, size: Int(geo.size.width * 2))
                             .frame(width: geo.size.width, height: geo.size.width)
@@ -490,7 +505,7 @@ private struct HomePinnedCard: View {
                     uniquingKeysWith: { first, _ in first }
                 )
                 return songIds.compactMap { trackBySongId[$0] }.map { DisplayableSong(from: $0) }
-            case .none:
+            case .artist, .none:
                 return []
             }
         }

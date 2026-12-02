@@ -65,6 +65,13 @@ struct ArtistsListMacOS: View {
                                     ArtistGridCard(artist: artist)
                                 }
                                 .buttonStyle(.plain)
+                                .collectionContextMenu(
+                                    itemType: .artist,
+                                    itemId: artist.id,
+                                    displayName: artist.name,
+                                    displaySubtitle: String(localized: "Artist"),
+                                    coverArtId: artist.coverArt
+                                )
                                 .id(artist.id)
                             }
                         }

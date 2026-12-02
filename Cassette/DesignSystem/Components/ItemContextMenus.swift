@@ -177,10 +177,10 @@ struct SongContextMenuModifier: ViewModifier {
     }
 }
 
-// MARK: - Collection context menu (albums and playlists)
+// MARK: - Collection context menu (albums, playlists and artists)
 
 /// Adds Play / Shuffle / Play Next / Add to Queue (when songs are provided),
-/// Pin / Unpin, and Favorite (when favoriteType is non-nil) for albums and playlists.
+/// Pin / Unpin, and Favorite (when favoriteType is non-nil) for albums, playlists and artists.
 /// `songs` defaults to empty — omit it on list rows where tracks aren't pre-loaded.
 /// `favoriteType` is nil for playlists (Subsonic does not support playlist starring).
 struct CollectionContextMenuModifier: ViewModifier {
@@ -367,51 +367,54 @@ struct LazyCollectionContextMenuModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contextMenu {
-                Button {
-                    Task {
-                        guard let songs = try? await songLoader(), !songs.isEmpty else { return }
-                        do {
-                            try await container?.playerService.play(tracks: songs, startIndex: 0)
-                        } catch {
-                            Logger.player.error("[PLAYBACK] play failed: \(error, privacy: .public)")
+                // An artist has no track list of its own to play from here; its detail screen does that.
+                if itemType != .artist {
+                    Button {
+                        Task {
+                            guard let songs = try? await songLoader(), !songs.isEmpty else { return }
+                            do {
+                                try await container?.playerService.play(tracks: songs, startIndex: 0)
+                            } catch {
+                                Logger.player.error("[PLAYBACK] play failed: \(error, privacy: .public)")
+                            }
                         }
+                    } label: {
+                        Label("Play", systemImage: "play.fill")
                     }
-                } label: {
-                    Label("Play", systemImage: "play.fill")
-                }
 
-                Button {
-                    Task {
-                        guard let songs = try? await songLoader(), !songs.isEmpty else { return }
-                        do {
-                            try await container?.playerService.playShuffled(tracks: songs)
-                        } catch {
-                            Logger.player.error("[PLAYBACK] play failed: \(error, privacy: .public)")
+                    Button {
+                        Task {
+                            guard let songs = try? await songLoader(), !songs.isEmpty else { return }
+                            do {
+                                try await container?.playerService.playShuffled(tracks: songs)
+                            } catch {
+                                Logger.player.error("[PLAYBACK] play failed: \(error, privacy: .public)")
+                            }
                         }
+                    } label: {
+                        Label("Shuffle", systemImage: "shuffle")
                     }
-                } label: {
-                    Label("Shuffle", systemImage: "shuffle")
-                }
 
-                Button {
-                    Task {
-                        guard let songs = try? await songLoader(), !songs.isEmpty else { return }
-                        await container?.playerService.playNext(songs)
+                    Button {
+                        Task {
+                            guard let songs = try? await songLoader(), !songs.isEmpty else { return }
+                            await container?.playerService.playNext(songs)
+                        }
+                    } label: {
+                        Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
                     }
-                } label: {
-                    Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
-                }
 
-                Button {
-                    Task {
-                        guard let songs = try? await songLoader(), !songs.isEmpty else { return }
-                        await container?.playerService.addToQueue(songs)
+                    Button {
+                        Task {
+                            guard let songs = try? await songLoader(), !songs.isEmpty else { return }
+                            await container?.playerService.addToQueue(songs)
+                        }
+                    } label: {
+                        Label("Add to Queue", systemImage: "text.append")
                     }
-                } label: {
-                    Label("Add to Queue", systemImage: "text.append")
-                }
 
-                Divider()
+                    Divider()
+                }
 
                 // Instant Mix seeds from the album itself (similarity), so only albums — not playlists.
                 if itemType == .album {
