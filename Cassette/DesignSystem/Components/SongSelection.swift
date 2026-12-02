@@ -1,0 +1,363 @@
+// Cassette — Music client for Subsonic/OpenSubsonic servers
+// Copyright (C) 2026 Mathieu Dubart
+// Licensed under the Mozilla Public License 2.0.
+// See LICENSE file in the project root for full license information.
+
+import SwiftUI
+#if os(macOS)
+import Synchronization
+#endif
+
+// Finder-style song lists on macOS: a click selects, ⇧/⌘-click extends, ⌘A selects all, a
+// double-click (or Return) plays, the context menu and ⌘⌫ act on the whole selection, and the
+// selected rows drag onto a playlist.
+//
+// A list opts in with `songListSelection(...)` on its `List(selection:)`; each song row calls
+// `selectableSongRow(...)`. A row whose list has not opted in keeps the old click-to-play, so
+// lists can move over one at a time, and iOS never changes.
+
+extension EnvironmentValues {
+    /// The selection of the enclosing selectable song list; nil when the list is not selectable.
+    @Entry var selectableListSelection: Set<Int>? = nil
+}
+
+extension View {
+    /// Marks a song row. `index` is the row's position in the list's `songs`, which is what the
+    /// selection holds (not the song id: a playlist can hold the same song twice).
+    func selectableSongRow(index: Int, song: DisplayableSong, onTap: @escaping () -> Void) -> some View {
+        modifier(SelectableSongRow(index: index, song: song, onTap: onTap))
+    }
+}
+
+private struct SelectableSongRow: ViewModifier {
+    let index: Int
+    let song: DisplayableSong
+    let onTap: () -> Void
+
+    @Environment(\.selectableListSelection) private var selection
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+            .contentShape(Rectangle())
+            // In a selectable list the click belongs to the list (it selects); the gesture stays
+            // attached but switched off, so the row's structure never changes with the mode.
+            .gesture(TapGesture().onEnded { onTap() }, including: selection == nil ? .all : .subviews)
+            .background {
+                if selection?.contains(index) == true {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color.accentColor.opacity(0.22))
+                }
+            }
+            .tag(index)
+            .itemProvider { SongDrag.itemProvider(for: song) }
+        #else
+        content
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+        #endif
+    }
+}
+
+#if os(macOS)
+
+// MARK: - Drag
+
+/// Songs dragged out of a list. The pasteboard carries only `cassette-song:<id>` strings, one per
+/// row, which lets AppKit badge the drag with the row count; the drop side looks the full songs
+/// up here, since adding to a playlist needs more than the id for its local bookkeeping.
+nonisolated enum SongDrag {
+    static let prefix = "cassette-song:"
+    private static let registry = Mutex<[String: DisplayableSong]>([:])
+
+    static func itemProvider(for song: DisplayableSong) -> NSItemProvider {
+        registry.withLock { registry in
+            // Only ever needs the songs of the drag in flight; keep it from growing forever.
+            if registry.count > 2_000 { registry.removeAll() }
+            registry[song.id] = song
+        }
+        return NSItemProvider(object: (prefix + song.id) as NSString)
+    }
+
+    static func songs(from items: [String]) -> [DisplayableSong] {
+        registry.withLock { registry in
+            items.compactMap { item in
+                guard item.hasPrefix(prefix) else { return nil }
+                return registry[String(item.dropFirst(prefix.count))]
+            }
+        }
+    }
+}
+
+extension View {
+    /// Lets songs dragged from a selectable list drop onto this playlist.
+    func songDropTarget(playlistId: String, playlistName: String, coverArtId: String?) -> some View {
+        modifier(SongDropTarget(playlistId: playlistId, playlistName: playlistName, coverArtId: coverArtId))
+    }
+}
+
+private struct SongDropTarget: ViewModifier {
+    let playlistId: String
+    let playlistName: String
+    let coverArtId: String?
+
+    @Environment(\.appContainer) private var container
+    @State private var isTargeted = false
+
+    func body(content: Content) -> some View {
+        content
+            .dropDestination(for: String.self) { items, _ in
+                let songs = SongDrag.songs(from: items)
+                guard !songs.isEmpty, let container, container.serverState.isOnline else { return false }
+                Task { await add(songs, using: container) }
+                return true
+            } isTargeted: { isTargeted = $0 }
+            .overlay {
+                if isTargeted {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                }
+            }
+    }
+
+    private func add(_ songs: [DisplayableSong], using container: AppContainer) async {
+        do {
+            try await container.playlistService.addTracks(playlistId: playlistId, songs: songs.map { $0.asSong() })
+            container.toastService.showConfirmation(
+                songs.count == 1 ? "1 song added" : String(localized: "\(songs.count) songs added"),
+                subtitle: playlistName,
+                coverArtId: coverArtId,
+                action: .navigateToPlaylist(id: playlistId, name: playlistName, coverArtId: coverArtId)
+            )
+        } catch {
+            container.toastService.showError(String(localized: "Failed to add to \(playlistName)"))
+        }
+    }
+}
+
+// MARK: - ⌘⌫
+
+/// What ⌘⌫ (Edit menu) does for the focused list. Published with `focusedValue`, so it exists
+/// only while that list has keyboard focus: in a text field ⌘⌫ keeps deleting text.
+struct SelectionDeleteCommand {
+    let title: String
+    let perform: () -> Void
+}
+
+extension FocusedValues {
+    @Entry var selectionDeleteCommand: SelectionDeleteCommand?
+}
+
+/// The Edit menu item behind ⌘⌫.
+struct SelectionDeleteMenuButton: View {
+    @FocusedValue(\.selectionDeleteCommand) private var command
+
+    var body: some View {
+        Button(command?.title ?? String(localized: "Remove from Playlist")) {
+            command?.perform()
+        }
+        .keyboardShortcut(.delete, modifiers: .command)
+        .disabled(command == nil)
+    }
+}
+
+// MARK: - Selectable list
+
+extension View {
+    /// Makes a `List(selection: $selection)` of song rows behave like a Finder list.
+    /// - Parameters:
+    ///   - songs: the rows, in display order; the selection holds positions in it.
+    ///   - onPlay: double-click on one row. Plays the whole list from there, as a click used to.
+    ///   - onRemove: removes rows from the playlist; nil outside a playlist.
+    func songListSelection(
+        songs: [DisplayableSong],
+        selection: Binding<Set<Int>>,
+        onPlay: @escaping (Int) -> Void,
+        onRemove: ((Set<Int>) -> Void)? = nil,
+        onDownload: ((String) -> Void)? = nil,
+        onRemoveDownload: ((String) -> Void)? = nil
+    ) -> some View {
+        modifier(SongListSelection(
+            songs: songs,
+            selection: selection,
+            onPlay: onPlay,
+            onRemove: onRemove,
+            onDownload: onDownload,
+            onRemoveDownload: onRemoveDownload
+        ))
+    }
+}
+
+private struct SongBatch: Identifiable {
+    let id = UUID()
+    let songs: [DisplayableSong]
+}
+
+private struct SongListSelection: ViewModifier {
+    let songs: [DisplayableSong]
+    @Binding var selection: Set<Int>
+    let onPlay: (Int) -> Void
+    let onRemove: ((Set<Int>) -> Void)?
+    let onDownload: ((String) -> Void)?
+    let onRemoveDownload: ((String) -> Void)?
+
+    @Environment(\.appContainer) private var container
+    @State private var batchToAdd: SongBatch?
+    @State private var pendingRemoval: Set<Int>?
+
+    private var isOnline: Bool { container?.serverState.isOnline == true }
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.selectableListSelection, selection)
+            .contextMenu(forSelectionType: Int.self) { indices in
+                menu(for: indices)
+            } primaryAction: { indices in
+                primaryAction(indices)
+            }
+            .focusedValue(\.selectionDeleteCommand, deleteCommand)
+            // Positions mean nothing once the rows change (a removal, a new sort, a reload).
+            .onChange(of: songs.map(\.id)) { selection.removeAll() }
+            .sheet(item: $batchToAdd) { batch in
+                AddToPlaylistSheet(songs: batch.songs)
+            }
+            .alert(
+                "Remove \(pendingRemoval?.count ?? 0) songs from this playlist?",
+                isPresented: Binding(
+                    get: { pendingRemoval != nil },
+                    set: { if !$0 { pendingRemoval = nil } }
+                )
+            ) {
+                Button("Remove", role: .destructive) {
+                    if let indices = pendingRemoval { onRemove?(indices) }
+                    pendingRemoval = nil
+                }
+                Button("Cancel", role: .cancel) { pendingRemoval = nil }
+            }
+    }
+
+    private func songs(at indices: Set<Int>) -> [DisplayableSong] {
+        indices.sorted().compactMap { songs.indices.contains($0) ? songs[$0] : nil }
+    }
+
+    private func primaryAction(_ indices: Set<Int>) {
+        if indices.count == 1, let index = indices.first {
+            onPlay(index)
+        } else {
+            let picked = songs(at: indices)
+            guard !picked.isEmpty else { return }
+            Task { try? await container?.playerService.play(tracks: picked, startIndex: 0) }
+        }
+    }
+
+    /// One row removes at once, like the menu item always did. Several ask first: a stray ⌘A ⌘⌫
+    /// would otherwise empty the playlist, and the server has no undo.
+    private func requestRemoval(_ indices: Set<Int>) {
+        guard !indices.isEmpty else { return }
+        if indices.count == 1 {
+            onRemove?(indices)
+        } else {
+            pendingRemoval = indices
+        }
+    }
+
+    private var deleteCommand: SelectionDeleteCommand? {
+        guard onRemove != nil, !selection.isEmpty else { return nil }
+        let indices = selection
+        return SelectionDeleteCommand(
+            title: indices.count == 1
+                ? String(localized: "Remove from Playlist")
+                : String(localized: "Remove \(indices.count) Songs from Playlist"),
+            perform: { requestRemoval(indices) }
+        )
+    }
+
+    @ViewBuilder
+    private func menu(for indices: Set<Int>) -> some View {
+        let picked = songs(at: indices)
+        if picked.count == 1, let song = picked.first, let index = indices.first {
+            SongContextMenuItems(
+                song: song,
+                isFavorite: container?.favoritesService.isFavorite(itemType: .song, itemId: song.id) ?? false,
+                onDownload: song.isDownloaded ? nil : onDownload.map { download in { download(song.id) } },
+                onRemoveDownload: song.isDownloaded ? onRemoveDownload.map { remove in { remove(song.id) } } : nil,
+                onRemoveFromPlaylist: onRemove.map { remove in { remove([index]) } },
+                onAddToPlaylist: { batchToAdd = SongBatch(songs: [$0]) }
+            )
+        } else if picked.count > 1 {
+            multiSongMenu(picked, indices: indices)
+        }
+    }
+
+    @ViewBuilder
+    private func multiSongMenu(_ picked: [DisplayableSong], indices: Set<Int>) -> some View {
+        Button {
+            Task { try? await container?.playerService.play(tracks: picked, startIndex: 0) }
+        } label: {
+            Label("Play \(picked.count) Songs", systemImage: "play.fill")
+        }
+
+        Button {
+            Task { await container?.playerService.playNext(picked) }
+        } label: {
+            Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+        }
+
+        Button {
+            Task { await container?.playerService.addToQueue(picked) }
+        } label: {
+            Label("Add to Queue", systemImage: "text.append")
+        }
+
+        Divider()
+
+        Button {
+            batchToAdd = SongBatch(songs: picked)
+        } label: {
+            Label("Add to Playlist...", systemImage: "music.note.list")
+        }
+        .disabled(!isOnline)
+
+        if onRemove != nil {
+            Divider()
+            Button(role: .destructive) {
+                requestRemoval(indices)
+            } label: {
+                Label("Remove from Playlist", systemImage: "minus.circle")
+            }
+        }
+
+        let missing = picked.filter { !$0.isDownloaded }
+        if let onDownload, !missing.isEmpty {
+            Button {
+                for song in missing { onDownload(song.id) }
+            } label: {
+                Label("Download", systemImage: "arrow.down.circle")
+            }
+        }
+
+        let downloaded = picked.filter(\.isDownloaded)
+        if let onRemoveDownload, !downloaded.isEmpty {
+            Button(role: .destructive) {
+                for song in downloaded { onRemoveDownload(song.id) }
+            } label: {
+                Label("Remove Downloads", systemImage: "trash")
+            }
+        }
+
+        Divider()
+
+        Button {
+            let ids = picked.map(\.id)
+            Task {
+                for id in ids {
+                    try? await container?.favoritesService.star(itemType: .song, itemId: id)
+                }
+            }
+        } label: {
+            Label("Add to Favorites", systemImage: "star")
+        }
+        .disabled(!isOnline)
+    }
+}
+#endif

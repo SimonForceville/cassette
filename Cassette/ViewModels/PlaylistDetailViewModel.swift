@@ -282,6 +282,41 @@ final class PlaylistDetailViewModel {
         }
     }
 
+    /// Removes several rows in one server call (a multi-row selection on macOS). Calling
+    /// `removeTrack(at:)` once per row would not work: each call shifts the positions the next
+    /// one was computed against. `indices` are displayed positions, translated to playlist
+    /// positions for the same reason as in `removeTrack(at:)`.
+    func removeTracks(atDisplayed indices: Set<Int>) async {
+        let displayed = indices.filter { songs.indices.contains($0) }.sorted()
+        guard !displayed.isEmpty else { return }
+        var playlistIndices: [Int]
+        if effectiveSort == nil {
+            playlistIndices = displayed
+        } else {
+            // A song can be in a playlist twice; each displayed row claims a different copy.
+            var claimed = Set<Int>()
+            for index in displayed {
+                let id = songs[index].id
+                if let resolved = playlistOrder.indices.first(where: { playlistOrder[$0].id == id && !claimed.contains($0) }) {
+                    claimed.insert(resolved)
+                }
+            }
+            playlistIndices = claimed.sorted()
+        }
+        guard !playlistIndices.isEmpty else { return }
+        let previousOrder = playlistOrder
+        for index in playlistIndices.reversed() { playlistOrder.remove(at: index) }
+        applySort()
+        do {
+            try await playlistService.removeTracks(playlistId: playlistId, indices: playlistIndices)
+        } catch {
+            playlistOrder = previousOrder
+            applySort()
+            Logger.playlist.error("PlaylistDetailViewModel: remove tracks failed: \(error)")
+            toastService.showError("Failed to remove tracks")
+        }
+    }
+
     func moveTracks(from source: IndexSet, to destination: Int) async {
         // Dragging writes a new playlist order to the server. Under a display sort the dragged
         // positions describe the sorted list, not the playlist, so the move is refused rather

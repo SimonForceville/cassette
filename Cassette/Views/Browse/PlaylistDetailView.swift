@@ -1120,8 +1120,7 @@ struct PlaylistSongRows: View {
         let downloadAction: (() -> Void)? = (liveDownloaded || isDownloading) ? nil : onDownload.map { action in { action(song.id) } }
         let removeAction: (() -> Void)? = liveDownloaded ? onRemoveDownload.map { action in { action(song.id) } } : nil
         SongRow(song: liveSong, index: index + 1, showCoverArt: true, isFavorite: favoriteSongIds.contains("song:\(song.id)"), titleColor: titleColor, secondaryColor: secondaryColor, onDownload: downloadAction, onRemoveDownload: removeAction, isDownloading: isDownloading, onRemoveFromPlaylist: onContextRemove.map { remove in { remove(index) } }, onAddToPlaylist: onAddToPlaylist)
-            .contentShape(Rectangle())
-            .onTapGesture { onTap(index) }
+            .selectableSongRow(index: index, song: liveSong) { onTap(index) }
             // The trailing edge carries "remove from playlist" itself: an explicit `.swipeActions`
             // replaces the system delete that `.onDelete` puts there, so the removal is offered
             // again, outermost, next to the queue actions.

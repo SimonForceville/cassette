@@ -686,7 +686,7 @@ struct AlbumSongRows: View {
             #if os(macOS)
             SongRow(song: liveSong, index: index + 1, isFavorite: favoriteSongIds.contains("song:\(song.id)"), titleColor: titleColor, secondaryColor: secondaryColor, onDownload: downloadAction, onRemoveDownload: removeAction, isDownloading: isDownloading, onAddToPlaylist: onAddToPlaylist)
                 .padding(.horizontal, CassetteSpacing.l)
-                .onTapGesture { onTap(index) }
+                .selectableSongRow(index: index, song: liveSong) { onTap(index) }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             #else

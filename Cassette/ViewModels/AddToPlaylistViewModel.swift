@@ -20,14 +20,19 @@ final class AddToPlaylistViewModel {
     private(set) var isLoading = false
     private(set) var addingToPlaylistIds: Set<String> = []
 
-    private let song: DisplayableSong
+    /// One song from a row's menu, or a multi-row selection on macOS.
+    private let songs: [DisplayableSong]
     private let playlistService: any PlaylistServiceProtocol
     private let toastService: ToastService
 
-    init(song: DisplayableSong, playlistService: any PlaylistServiceProtocol, toastService: ToastService) {
-        self.song = song
+    init(songs: [DisplayableSong], playlistService: any PlaylistServiceProtocol, toastService: ToastService) {
+        self.songs = songs
         self.playlistService = playlistService
         self.toastService = toastService
+    }
+
+    convenience init(song: DisplayableSong, playlistService: any PlaylistServiceProtocol, toastService: ToastService) {
+        self.init(songs: [song], playlistService: playlistService, toastService: toastService)
     }
 
     func load() async {
@@ -42,8 +47,8 @@ final class AddToPlaylistViewModel {
         }
     }
 
-    /// Checks for a duplicate then adds. Returns `.duplicate` if the song is already in the
-    /// playlist (caller shows confirmation), `.added` on success, `.failed` on error.
+    /// Checks for a duplicate then adds. Returns `.duplicate` if any of the songs is already in
+    /// the playlist (caller shows confirmation), `.added` on success, `.failed` on error.
     func checkAndAdd(to playlist: Playlist) async -> AddToPlaylistResult {
         guard !addingToPlaylistIds.contains(playlist.id) else { return .failed }
         addingToPlaylistIds.insert(playlist.id)
@@ -51,7 +56,8 @@ final class AddToPlaylistViewModel {
 
         do {
             let detail = try await playlistService.getPlaylist(id: playlist.id)
-            let alreadyIn = detail.entry?.contains { $0.id == song.id } ?? false
+            let songIds = Set(songs.map(\.id))
+            let alreadyIn = detail.entry?.contains { songIds.contains($0.id) } ?? false
             if alreadyIn { return .duplicate }
         } catch {
             Logger.playlist.error("AddToPlaylistViewModel: duplicate check failed for playlist \(playlist.id): \(error)")
@@ -91,26 +97,26 @@ final class AddToPlaylistViewModel {
     // MARK: - Private
 
     private func performAdd(to playlist: Playlist) async -> AddToPlaylistResult {
-        let songId = song.id
-        let songObj = song.asSong()
+        let songIds = songs.map(\.id)
         do {
-            try await playlistService.addTracks(playlistId: playlist.id, songs: [songObj])
+            try await playlistService.addTracks(playlistId: playlist.id, songs: songs.map { $0.asSong() })
             toastService.showConfirmation(
-                "1 song added",
+                songs.count == 1 ? "1 song added" : String(localized: "\(songs.count) songs added"),
                 subtitle: playlist.name,
                 coverArtId: playlist.coverArt,
                 action: .navigateToPlaylist(id: playlist.id, name: playlist.name, coverArtId: playlist.coverArt)
             )
             return .added
         } catch {
-            Logger.playlist.error("AddToPlaylistViewModel: failed to add song \(songId) to playlist \(playlist.id): \(error)")
+            Logger.playlist.error("AddToPlaylistViewModel: failed to add songs \(songIds) to playlist \(playlist.id): \(error)")
             toastService.showError(String(localized: "Failed to add to \(playlist.name)"))
             return .failed
         }
     }
 }
 
-private extension DisplayableSong {
+extension DisplayableSong {
+    /// The SwiftSonic shape `PlaylistService.addTracks` takes; only the id reaches the server.
     func asSong() -> Song {
         Song(
             id: id,

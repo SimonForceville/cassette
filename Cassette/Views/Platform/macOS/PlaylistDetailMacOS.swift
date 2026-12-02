@@ -30,6 +30,8 @@ struct PlaylistDetailMacOS: View {
     @State private var showEditSheet = false
     @State private var showAddMusic = false
     @State private var songToAddToPlaylist: DisplayableSong?
+    /// Selected rows, as positions in `vm.songs`.
+    @State private var selectedRows: Set<Int> = []
 
     var body: some View {
         Group {
@@ -125,7 +127,7 @@ struct PlaylistDetailMacOS: View {
             )
             .frame(maxWidth: .infinity)
 
-            List {
+            List(selection: $selectedRows) {
                 if vm.isLoading && songs.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity)
@@ -174,6 +176,23 @@ struct PlaylistDetailMacOS: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .songListSelection(
+                songs: songs,
+                selection: $selectedRows,
+                onPlay: { index in
+                    Task { try? await container?.playerService.play(tracks: songs, startIndex: index) }
+                },
+                onRemove: vm.isOffline ? nil : { indices in
+                    Task { await vm.removeTracks(atDisplayed: indices) }
+                },
+                onDownload: (vm.isOffline || vm.isDownloadingPlaylist) ? nil : { songId in
+                    Task { await vm.downloadSong(id: songId) }
+                },
+                onRemoveDownload: { songId in
+                    guard let serverId = container?.serverState.activeServer?.id else { return }
+                    Task { try? await container?.downloadService.remove(songId: songId, serverId: serverId) }
+                }
+            )
             .refreshable { await vm.load() }
             .sheet(item: $songToAddToPlaylist) { song in
                 AddToPlaylistSheet(song: song)
