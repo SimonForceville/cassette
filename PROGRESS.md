@@ -26,8 +26,14 @@ Playlist list: multi-select and multi-delete.
   keeps grid and list identical; rows keep their own single-playlist context menu.
 - Songs screen uses the ForEach's implicit index tag (no explicit `.tag`), so a library-sized List stays lazy.
 
+- `pushHomeDestination` is set on the detail NavigationStack, not on its root view, so screens pushed onto the
+  stack (artist, album, playlist detail) can push too (needed for Go to Artist from a song).
+
 ## Open questions
 - Does the native List highlight also show (double highlight)? Needs a look in the running app.
+- User report 2026-12-02: double-clicking a playlist on the Playlists screen showed SwiftUI's yellow
+  "no destination" triangle instead of the playlist. Cause not found yet; a baseline build of main is on the Air
+  (~/Applications/Cassette-main.app) to tell a regression here from an upstream/SDK one.
 
 
 ## Next concrete step

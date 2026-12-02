@@ -321,7 +321,6 @@ struct RootViewMacOS: View {
                     detailView(for: selection ?? .section(.home))
                 }
             }
-            .environment(\.pushHomeDestination, PushHomeDestinationAction { navigationPath.append($0) })
             .navigationDestination(for: HomeDestination.self) { destination in
                 switch destination {
                 case .album(let album):
@@ -349,6 +348,8 @@ struct RootViewMacOS: View {
                 }
             }
         }
+        // On the stack itself, not its root view, so the screens pushed onto it get it too.
+        .environment(\.pushHomeDestination, PushHomeDestinationAction { navigationPath.append($0) })
     }
 
     @ViewBuilder
