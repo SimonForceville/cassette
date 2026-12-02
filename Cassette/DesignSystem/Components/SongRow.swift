@@ -33,6 +33,8 @@ struct SongRow: View {
     #if os(macOS)
     @State private var isHovered = false
     @Environment(\.selectableListSelection) private var selectableListSelection
+    @Environment(\.pushHomeDestination) private var pushHomeDestination
+    private var songNavigation: SongNavigation { SongNavigation(push: pushHomeDestination) }
     #endif
 
     init(song: DisplayableSong, index: Int, showCoverArt: Bool = false, showArtist: Bool = true, isFavorite: Bool = false, titleColor: Color = .primary, secondaryColor: Color = .secondary, onDownload: (() -> Void)? = nil, onRemoveDownload: (() -> Void)? = nil, isDownloading: Bool = false, onRemoveFromPlaylist: (() -> Void)? = nil, onAddToPlaylist: ((DisplayableSong) -> Void)? = nil) {
@@ -112,15 +114,21 @@ struct SongRow: View {
                     .foregroundStyle(isCurrentTrack ? playingAccent : titleColor)
                     .lineLimit(1)
                 if showArtist, let artist = song.artist {
+                    #if os(macOS)
+                    if song.artistId != nil {
+                        ArtistLinkText(name: artist) { songNavigation.goToArtist(of: song) }
+                    } else {
+                        Text(artist)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    #else
                     Text(artist)
-                        #if os(macOS)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        #else
                         .font(.cassetteCaption)
                         .foregroundStyle(secondaryColor)
-                        #endif
                         .lineLimit(1)
+                    #endif
                 }
             }
 
@@ -187,7 +195,8 @@ struct SongRow: View {
                     onDownload: onDownload,
                     onRemoveDownload: onRemoveDownload,
                     onRemoveFromPlaylist: onRemoveFromPlaylist,
-                    onAddToPlaylist: onAddToPlaylist
+                    onAddToPlaylist: onAddToPlaylist,
+                    showsGoToArtist: showArtist
                 )
             } preview: {
                 SongContextPreview(coverImage: coverImage, song: song)
@@ -205,8 +214,13 @@ struct SongContextMenuItems: View {
     var onRemoveDownload: (() -> Void)? = nil
     var onRemoveFromPlaylist: (() -> Void)? = nil
     var onAddToPlaylist: ((DisplayableSong) -> Void)? = nil
+    /// Offer "Go to Artist" (macOS). Pass false on the artist's own page, where it would go nowhere new.
+    var showsGoToArtist: Bool = true
 
     @Environment(\.appContainer) private var container
+    #if os(macOS)
+    @Environment(\.pushHomeDestination) private var pushHomeDestination
+    #endif
 
     private var isOnline: Bool { container?.serverState.isOnline == true }
 
@@ -240,6 +254,28 @@ struct SongContextMenuItems: View {
         } label: {
             Label("Instant Mix", systemImage: instantMixSymbol)
         }
+
+        #if os(macOS)
+        let navigation = SongNavigation(push: pushHomeDestination)
+        let canGoToArtist = showsGoToArtist && song.artistId != nil
+        if canGoToArtist || song.albumId != nil {
+            Divider()
+            if canGoToArtist {
+                Button {
+                    navigation.goToArtist(of: song)
+                } label: {
+                    Label("Go to Artist", systemImage: "music.mic")
+                }
+            }
+            if song.albumId != nil {
+                Button {
+                    navigation.goToAlbum(of: song)
+                } label: {
+                    Label("Go to Album", systemImage: "square.stack")
+                }
+            }
+        }
+        #endif
 
         Divider()
 
@@ -291,9 +327,54 @@ struct SongContextMenuItems: View {
             )
         }
         .disabled(!isOnline)
-
-        // TODO(v1.5.x): Add "Show in Album" and "Show in Artist". Requires:
-        // (1) albumId + artistId fields on DisplayableSong, (2) NavigationPath
-        // lifted into RootViewMacOS and threaded through all section views.
     }
 }
+
+#if os(macOS)
+/// Navigation from a song to its artist or album, shared by the row's artist link and the context menu.
+///
+/// Pushes onto the current section's stack when one is provided (so Back returns to the list), and
+/// otherwise falls back to the app-wide notification, which jumps to Home and pushes there.
+struct SongNavigation {
+    let push: PushHomeDestinationAction?
+
+    func goToArtist(of song: DisplayableSong) {
+        guard let artistId = song.artistId else { return }
+        let name = song.artist ?? ""
+        if let push {
+            push(.artistById(id: artistId, name: name, coverArtId: song.coverArtId))
+        } else {
+            postNavigateToArtist(track: song)
+        }
+    }
+
+    func goToAlbum(of song: DisplayableSong) {
+        guard let albumId = song.albumId else { return }
+        if let push {
+            push(.albumById(id: albumId, name: song.albumName ?? "", subtitle: "", coverArtId: song.coverArtId, hasZoomSource: false))
+        } else {
+            postNavigateToAlbum(track: song)
+        }
+    }
+}
+
+/// The artist subtitle as a link: underlined only while hovered, pointing-hand cursor, one click navigates.
+/// Sized to its text, so a click elsewhere on the row still reaches the row (selection / play).
+private struct ArtistLinkText: View {
+    let name: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Text(name)
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .underline(isHovered)
+            .lineLimit(1)
+            .onHover { isHovered = $0 }
+            .pointerStyle(.link)
+            .onTapGesture(perform: action)
+            .accessibilityAddTraits(.isLink)
+    }
+}
+#endif
