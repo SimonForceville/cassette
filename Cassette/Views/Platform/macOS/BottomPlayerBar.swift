@@ -70,11 +70,10 @@ struct BottomPlayerBar: View {
             }
 
             // Everything that acts on the current song sits together on the right, next to volume.
-            HStack(spacing: 12) {
-                if !noTrack {
-                    ellipsisMenu
-                }
-                if !isCompact {
+            Group {
+                if isCompact {
+                    if !noTrack { ellipsisMenu }
+                } else {
                     secondaryActions
                 }
             }
@@ -404,6 +403,12 @@ struct BottomPlayerBar: View {
 
     private var secondaryIconsGroup: some View {
         HStack(spacing: 12) {
+            // In this group rather than beside it, so it sits right next to the star; the
+            // volume slider replaces the whole group.
+            if !noTrack {
+                ellipsisMenu
+            }
+
             // Favouriting what is playing was two clicks into the … menu; ⌘L and this star are
             // the same action, reachable without aiming.
             Button {
