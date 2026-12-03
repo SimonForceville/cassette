@@ -314,7 +314,12 @@ private struct OnlinePlaylistRow: View {
             displaySubtitle: "Playlist",
             coverArtId: playlist.coverArt,
             coverImage: coverImage,
-            onDelete: { showDeleteConfirm = true }
+            onDelete: { showDeleteConfirm = true },
+            songLoader: { [container] in
+                guard let container else { return [] }
+                let detail = try await container.libraryService.playlist(id: playlist.id)
+                return (detail.entry ?? []).map { DisplayableSong(from: $0) }
+            }
         )
         .deletePlaylistConfirmation(
             playlistName: playlist.name,
