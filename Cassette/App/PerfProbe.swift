@@ -16,9 +16,11 @@ import QuartzCore
 ///
 /// - Page opening: `navigationStarted(_:)` on a push or sidebar change, ended by the first
 ///   song row or cover card that appears (`contentAppeared()`).
-/// - Scrolling: a display link counts frames while scroll-wheel events arrive; a session ends
-///   0.4 s after the last one and logs frames, hitches (a frame interval over 1.5× the refresh
-///   period) and the worst gap.
+/// - Scrolling: the first scroll-wheel event starts a fixed-length session (3 s, or
+///   `CASSETTE_PERF_SCROLL_SECONDS`) in which a display link counts frames, hitches (a frame
+///   interval over 1.5× the refresh period) and the worst gap. Fixed rather than "until the
+///   events stop": an NSScrollView with responsive scrolling takes the rest of a gesture's
+///   events off the main event loop, so a local monitor only ever sees the first few.
 @MainActor
 enum PerfProbe {
     static let isEnabled = ProcessInfo.processInfo.environment["CASSETTE_PERF_PROBE"] == "1"
@@ -65,16 +67,15 @@ private final class FrameMonitor: NSObject {
     private var frameCount = 0
     private var hitches = 0
     private var worst: CFTimeInterval = 0
-    private var lastScroll: CFTimeInterval = 0
+    private let sessionLength = Double(ProcessInfo.processInfo.environment["CASSETTE_PERF_SCROLL_SECONDS"] ?? "") ?? 3
 
     func scrollEvent(in window: NSWindow?) {
-        lastScroll = CACurrentMediaTime()
         guard link == nil, let view = window?.contentView else { return }
         let l = view.displayLink(target: self, selector: #selector(tick(_:)))
         l.add(to: .main, forMode: .common)
         link = l
         last = 0
-        startTime = lastScroll
+        startTime = CACurrentMediaTime()
         frameCount = 0
         hitches = 0
         worst = 0
@@ -90,7 +91,7 @@ private final class FrameMonitor: NSObject {
         }
         last = now
         frameCount += 1
-        if CACurrentMediaTime() - lastScroll > 0.4 {
+        if CACurrentMediaTime() - startTime > sessionLength {
             l.invalidate()
             link = nil
             PerfProbe.report(frames: frameCount, hitches: hitches, worstMs: worst * 1000,
