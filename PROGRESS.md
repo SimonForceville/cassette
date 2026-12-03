@@ -43,6 +43,18 @@ Done, committed, tests green (see the commit). Not yet measured in the VM.
 - Not covered by an explicit invalidation (corrected by revalidation within one round trip): playlists
   rewritten by Mood/Wrapped services, cover changes.
 
+## Baseline (VM, Release, 2026-12-03)
+- Album page: first row after 110–155 ms. Artist page: 760 ms. Playlist (best-of) page: 680–860 ms.
+- Scrolling Albums/Artists grids and a song list: 0–1 hitches per ~8 s at 60 Hz (already smooth in the VM).
+- Songs screen: ~10 s spinner (whole library loaded before showing anything), every visit.
+
+## Directions (5 proposed, 3 picked after a code review by a subagent)
+1. Cache-first detail pages + parallel artist loads → picked (`perf-page-cache`)
+2. Artwork pipeline (off-main decode, sized cache) → mostly exists already; prefetch folded into 5
+3. Lighter rows/cells → picked together with artwork prefetch (`perf-artwork-cells`)
+4. Observation granularity → already fine (position only read by leaf views); skipped
+5. Songs screen: local library cache + first page first → picked (`perf-songs-cache`)
+
 ## Open questions
 - `LibraryService.cachedClient` is never rebuilt on a server switch (pre-existing); pages are cached under
   the server the client was built for, so they stay consistent with that client.
