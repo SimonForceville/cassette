@@ -33,15 +33,16 @@ struct RootViewMacOS: View {
                 sidebarContent
             } detail: {
                 // The player is docked under the detail column rather than floating over it, so
-                // nothing scrolls beneath it: the last row of a list stays fully visible and the
-                // sidebar (server row included) is never covered or faded.
-                VStack(spacing: 0) {
-                    detailContent
-                        // minHeight 0: a page taller than the window must not push the bar out.
-                        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                    BottomPlayerBar(onArtworkTap: { withAnimation { isShowingFullPlayer = true } })
-                        .layoutPriority(1)
-                }
+                // the sidebar (server row included) is never covered or faded.
+                //
+                // A safe-area inset, not a VStack: some pages paint a full-bleed background with
+                // `ignoresSafeArea()` (ArtistBestOfView), and in a VStack that painted over the
+                // bar and hid it. An inset is drawn above the content whatever it ignores, and
+                // scroll views still stop their content above it, so the last row stays visible.
+                detailContent
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        BottomPlayerBar(onArtworkTap: { withAnimation { isShowingFullPlayer = true } })
+                    }
             }
             .navigationSplitViewStyle(.balanced)
             .searchable(text: $searchQuery, placement: .sidebar)
