@@ -368,6 +368,7 @@ struct PlaylistListView: View {
         for id in ids {
             do {
                 try await container.playlistService.deletePlaylist(id: id, purgeDownloads: purgeDownloads)
+                container.pinService.unpin(itemType: .playlist, itemId: id)
             } catch {
                 failed += 1
                 Logger.playlist.error("[PLAYLIST] delete failed id=\(id, privacy: .public): \(error, privacy: .public)")
@@ -470,6 +471,8 @@ private struct OnlinePlaylistRow: View {
                     // The service deletes server-side first and rolls its own cache back on failure, so it is
                     // safe to refresh the (server-fresh) list only AFTER a confirmed success.
                     try await container.playlistService.deletePlaylist(id: playlist.id, purgeDownloads: purgeDownloads)
+                    // A pin to a deleted playlist would stay on Home and open nothing.
+                    container.pinService.unpin(itemType: .playlist, itemId: playlist.id)
                     onActionCompleted?()
                     container.toastService.showConfirmation("Playlist deleted")
                 } catch {
