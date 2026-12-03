@@ -81,11 +81,8 @@ struct BottomPlayerBar: View {
             .padding(.horizontal, 16)
         }
         .frame(height: CassetteMacOSLayout.playerBarHeight)
-        // A full-width bar docked under the content, like a status bar: opaque, with a hairline
-        // above it, so nothing scrolls or fades beneath it.
+        // Docked in RootViewMacOS's bottom strip, which draws the background and the hairline.
         .frame(maxWidth: .infinity)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .onChange(of: isCompact) { _, compact in
             if compact && showVolumeSlider {
