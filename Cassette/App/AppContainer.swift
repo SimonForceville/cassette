@@ -55,8 +55,11 @@ final class AppContainer {
     let replayGainService = ReplayGainService()
     let replayGainSettings = ReplayGainSettings()
     let crossfadeSettings = CrossfadeSettings()
+    /// The library's song list, kept across visits to the Songs screen and across launches.
+    let songsLibraryCache: SongsLibraryCache
 
     init(inMemory: Bool = false) throws {
+        songsLibraryCache = SongsLibraryCache(directory: inMemory ? nil : SongsLibraryCache.defaultDirectory())
         modelContainer = try ModelContainer.cassette(inMemory: inMemory)
         sessionService = PlaybackSessionService(modelContainer: try ModelContainer.session(inMemory: inMemory))
 

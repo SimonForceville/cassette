@@ -49,7 +49,7 @@ private final class SLLibraryStub: LibraryServiceProtocol {
 }
 
 @MainActor
-private final class SLDownloadStub: DownloadServiceProtocol {
+final class SLDownloadStub: DownloadServiceProtocol {
     nonisolated let progressStream: AsyncStream<[DownloadProgress]> = AsyncStream { $0.finish() }
     func downloadedURL(forSongId songId: String, serverId: UUID) async -> URL? { nil }
     func isDownloaded(songId: String, serverId: UUID) async -> Bool { false }
@@ -97,7 +97,8 @@ struct SongsListLetterIndexTests {
             libraryService: library,
             downloadService: SLDownloadStub(),
             toastService: ToastService(),
-            serverState: state
+            serverState: state,
+            cache: SongsLibraryCache()
         )
         await vm.load(sort: .title)
         return vm

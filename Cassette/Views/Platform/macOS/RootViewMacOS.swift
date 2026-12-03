@@ -88,11 +88,16 @@ struct RootViewMacOS: View {
     /// for the same type-checker reason as `commandHandlers`.
     private func navigationHandlers(_ content: some View) -> some View {
         content
-            .onAppear { MouseBackForward.installIfNeeded() }
+            .onAppear {
+                MouseBackForward.installIfNeeded()
+                PerfProbe.installIfNeeded()
+            }
             .onChange(of: navigationPath.count) { old, new in
+                if new > old { PerfProbe.navigationStarted("page") }
                 history.pathCountChanged(from: old, to: new)
             }
-            .onChange(of: selection) { _, _ in
+            .onChange(of: selection) { _, new in
+                PerfProbe.navigationStarted("section \(String(describing: new))")
                 history.selectionChanged()
             }
             .onReceive(NotificationCenter.default.publisher(for: .cassetteNavigateBack)) { _ in
