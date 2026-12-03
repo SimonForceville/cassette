@@ -75,10 +75,12 @@ enum CassetteMacOSLayout {
     static let heroCoverArtSize: CGFloat = 280
     /// heroHeight = heroCoverArtSize + 32 (top) + 32 (bottom padding)
     static let heroHeight: CGFloat = 344
-    /// Bottom clearance for the floating BottomPlayerBar: its 50pt capsule + the 16pt
-    /// bottom padding it is mounted with, plus 16pt of breathing room above it.
+    /// Height of BottomPlayerBar, docked full width under the detail column. Content sits above
+    /// it rather than scrolling under it, so no view needs extra bottom clearance for it.
+    static let playerBarHeight: CGFloat = 60
+    /// How far above the window's bottom edge a toast must sit to clear the bar.
     /// The bar is always mounted, so this clearance is unconditional.
-    static let playerBarReservedHeight: CGFloat = 82
+    static let playerBarReservedHeight: CGFloat = playerBarHeight
 }
 #endif
 

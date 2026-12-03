@@ -57,31 +57,24 @@ struct BottomPlayerBar: View {
             playbackControls
                 .padding(.horizontal, 16)
 
+            // Kept to a readable width in the middle of a full-width bar.
+            Spacer(minLength: 0)
             centerBlock
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: 520)
                 .padding(.horizontal, 12)
+            Spacer(minLength: 0)
 
             if !isCompact {
                 secondaryActions
                     .padding(.horizontal, 16)
             }
         }
-        .frame(height: 50)
-        .background {
-            if #available(macOS 26.0, *) {
-                Capsule()
-                    .fill(.clear)
-                    .glassEffect(.regular, in: Capsule())
-            } else {
-                Capsule()
-                    .fill(.ultraThinMaterial)
-            }
-        }
-        .overlay {
-            Capsule()
-                .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
-        }
-        .shadow(color: .black.opacity(0.15), radius: 10, y: 2)
+        .frame(height: CassetteMacOSLayout.playerBarHeight)
+        // A full-width bar docked under the content, like a status bar: opaque, with a hairline
+        // above it, so nothing scrolls or fades beneath it.
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .onChange(of: isCompact) { _, compact in
             if compact && showVolumeSlider {

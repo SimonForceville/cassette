@@ -32,34 +32,16 @@ struct RootViewMacOS: View {
             NavigationSplitView(columnVisibility: $columnVisibility) {
                 sidebarContent
             } detail: {
-                detailContent
-                    // Content margins rather than a safeAreaInset: an inset shrinks the scroll
-                    // view, leaving a strip that belongs to no scroll view and answers neither
-                    // click nor scroll wheel. Margins keep the scroll view full height and inset
-                    // its content instead. Verified to propagate from here into the Lists nested
-                    // inside the NavigationStack below.
-                    .contentMargins(.bottom, CassetteMacOSLayout.playerBarReservedHeight, for: .scrollContent)
+                // The player is docked under the detail column rather than floating over it, so
+                // nothing scrolls beneath it: the last row of a list stays fully visible and the
+                // sidebar (server row included) is never covered or faded.
+                VStack(spacing: 0) {
+                    detailContent
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    BottomPlayerBar(onArtworkTap: { withAnimation { isShowingFullPlayer = true } })
+                }
             }
             .navigationSplitViewStyle(.balanced)
-            .overlay(alignment: .bottom) {
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.6), location: 0.5),
-                        .init(color: Color(nsColor: .windowBackgroundColor), location: 1),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 80)
-                .allowsHitTesting(false)
-            }
-            .overlay(alignment: .bottom) {
-                BottomPlayerBar(onArtworkTap: { withAnimation { isShowingFullPlayer = true } })
-                    .frame(maxWidth: 600)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 16)
-            }
             .searchable(text: $searchQuery, placement: .sidebar)
             .searchFocused($isSearchFocused)
 
