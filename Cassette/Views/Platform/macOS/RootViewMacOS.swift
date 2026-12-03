@@ -19,9 +19,9 @@ struct RootViewMacOS: View {
     @State private var isShowingFullPlayer = false
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     @State private var navigationPath = NavigationPath()
-    /// Where the detail column starts, so the player strip can put the server row under the
-    /// sidebar and the player under the content.
-    @State private var detailColumnMinX: CGFloat = 0
+    /// Where the sidebar ends, so the player strip can put the server row under the sidebar and
+    /// the player under the content.
+    @State private var sidebarMaxX: CGFloat = 0
 
     var body: some View {
         commandHandlers(mainContent)
@@ -41,11 +41,13 @@ struct RootViewMacOS: View {
             VStack(spacing: 0) {
                 NavigationSplitView(columnVisibility: $columnVisibility) {
                     sidebarContent
+                        // Measured on the sidebar, which stays put: a modifier on the detail
+                        // column's stack lands on its root page, which slides away on a push.
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxX } action: {
+                            sidebarMaxX = $0
+                        }
                 } detail: {
                     detailContent
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: {
-                            detailColumnMinX = $0
-                        }
                 }
                 .navigationSplitViewStyle(.balanced)
                 .searchable(text: $searchQuery, placement: .sidebar)
@@ -296,9 +298,9 @@ struct RootViewMacOS: View {
     /// hairline across both.
     private var playerStrip: some View {
         HStack(spacing: 0) {
-            if columnVisibility != .detailOnly, detailColumnMinX > 0 {
+            if columnVisibility != .detailOnly, sidebarMaxX > 0 {
                 userFooter
-                    .frame(width: detailColumnMinX, alignment: .leading)
+                    .frame(width: sidebarMaxX, alignment: .leading)
             }
             BottomPlayerBar(onArtworkTap: { withAnimation { isShowingFullPlayer = true } })
         }
