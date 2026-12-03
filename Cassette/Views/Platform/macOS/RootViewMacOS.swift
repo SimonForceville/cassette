@@ -25,9 +25,11 @@ struct RootViewMacOS: View {
     /// Where the sidebar ends, so the player strip can put the server row under the sidebar and
     /// the player under the content.
     @State private var sidebarMaxX: CGFloat = 0
+    /// Gives the detail column a browser-style Forward; see `NavigationHistory`.
+    @State private var history = NavigationHistory()
 
     var body: some View {
-        commandHandlers(mainContent)
+        commandHandlers(navigationHandlers(mainContent))
     }
 
     private var mainContent: some View {
@@ -80,6 +82,27 @@ struct RootViewMacOS: View {
                 selection = .section(.home)
             }
         }
+    }
+
+    /// Back / Forward for the detail column, and the bookkeeping behind Forward. Its own chain
+    /// for the same type-checker reason as `commandHandlers`.
+    private func navigationHandlers(_ content: some View) -> some View {
+        content
+            .onAppear { MouseBackForward.installIfNeeded() }
+            .onChange(of: navigationPath.count) { old, new in
+                history.pathCountChanged(from: old, to: new)
+            }
+            .onChange(of: selection) { _, _ in
+                history.selectionChanged()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .cassetteNavigateBack)) { _ in
+                guard !isShowingFullPlayer, !navigationPath.isEmpty else { return }
+                navigationPath.removeLast()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .cassetteNavigateForward)) { _ in
+                guard !isShowingFullPlayer, let destination = history.takeForward() else { return }
+                navigationPath.append(destination)
+            }
     }
 
     /// Split out of `body`: with every command handler inline, the chain grew past what the
@@ -348,34 +371,43 @@ struct RootViewMacOS: View {
                 }
             }
             .navigationDestination(for: HomeDestination.self) { destination in
-                switch destination {
-                case .album(let album):
-                    AlbumDetailMacOS(albumId: album.id, albumName: album.name, coverArtId: album.coverArt)
-                case .artist(let artist):
-                    ArtistDetailMacOS(artistId: artist.id, artistName: artist.name, coverArtId: artist.coverArt)
-                case .playlist(let playlist):
-                    PlaylistDetailMacOS(playlistId: playlist.id, name: playlist.name, coverArtId: playlist.coverArt)
-                case .downloadedAlbum(let display):
-                    AlbumDetailMacOS(albumId: display.albumId, albumName: display.name, coverArtId: display.coverArtId)
-                case .albumById(let id, let name, _, let coverArtId, _):
-                    AlbumDetailMacOS(albumId: id, albumName: name, coverArtId: coverArtId)
-                case .playlistById(let id, let name, let coverArtId, _):
-                    PlaylistDetailMacOS(playlistId: id, name: name, coverArtId: coverArtId)
-                case .offlineAlbum(let album):
-                    AlbumDetailMacOS(albumId: album.albumId, albumName: album.albumName, coverArtId: album.coverArtId)
-                case .offlineArtist(let artist):
-                    OfflineArtistAlbumsView(artist: artist)
-                case .artistById(let id, let name, let coverArtId):
-                    ArtistDetailMacOS(artistId: id, artistName: name, coverArtId: coverArtId)
-                case .artistBestOf(let id, let name, let coverArtId):
-                    ArtistBestOfView(artistId: id, artistName: name, coverArtId: coverArtId)
-                default:
-                    EmptyView()
-                }
+                homeDestinationView(for: destination)
+                    // Records this screen by depth so Back can hand it to Forward.
+                    .onAppear {
+                        history.screenAppeared(depth: navigationPath.count, destination: destination)
+                    }
             }
         }
         // On the stack itself, not its root view, so the screens pushed onto it get it too.
         .environment(\.pushHomeDestination, PushHomeDestinationAction { navigationPath.append($0) })
+    }
+
+    @ViewBuilder
+    private func homeDestinationView(for destination: HomeDestination) -> some View {
+        switch destination {
+        case .album(let album):
+            AlbumDetailMacOS(albumId: album.id, albumName: album.name, coverArtId: album.coverArt)
+        case .artist(let artist):
+            ArtistDetailMacOS(artistId: artist.id, artistName: artist.name, coverArtId: artist.coverArt)
+        case .playlist(let playlist):
+            PlaylistDetailMacOS(playlistId: playlist.id, name: playlist.name, coverArtId: playlist.coverArt)
+        case .downloadedAlbum(let display):
+            AlbumDetailMacOS(albumId: display.albumId, albumName: display.name, coverArtId: display.coverArtId)
+        case .albumById(let id, let name, _, let coverArtId, _):
+            AlbumDetailMacOS(albumId: id, albumName: name, coverArtId: coverArtId)
+        case .playlistById(let id, let name, let coverArtId, _):
+            PlaylistDetailMacOS(playlistId: id, name: name, coverArtId: coverArtId)
+        case .offlineAlbum(let album):
+            AlbumDetailMacOS(albumId: album.albumId, albumName: album.albumName, coverArtId: album.coverArtId)
+        case .offlineArtist(let artist):
+            OfflineArtistAlbumsView(artist: artist)
+        case .artistById(let id, let name, let coverArtId):
+            ArtistDetailMacOS(artistId: id, artistName: name, coverArtId: coverArtId)
+        case .artistBestOf(let id, let name, let coverArtId):
+            ArtistBestOfView(artistId: id, artistName: name, coverArtId: coverArtId)
+        default:
+            EmptyView()
+        }
     }
 
     @ViewBuilder

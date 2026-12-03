@@ -79,6 +79,18 @@ struct CassetteCommands: Commands {
             SelectionDeleteMenuButton()
         }
 
+        CommandMenu("Go") {
+            Button("Back") {
+                NotificationCenter.default.post(name: .cassetteNavigateBack, object: nil)
+            }
+            .keyboardShortcut("[", modifiers: .command)
+
+            Button("Forward") {
+                NotificationCenter.default.post(name: .cassetteNavigateForward, object: nil)
+            }
+            .keyboardShortcut("]", modifiers: .command)
+        }
+
         CommandGroup(after: .toolbar) {
             Button("Search") {
                 NotificationCenter.default.post(name: .cassetteFocusSearch, object: nil)
