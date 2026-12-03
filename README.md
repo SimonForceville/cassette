@@ -13,7 +13,17 @@
 > ### What this fork changes (macOS)
 >
 > <!-- fork-changes -->
-> _Filled in as each change is tested and merged._
+> - **Player bar docked at the bottom** instead of floating: nothing fades behind it, the last row of a list stays readable, and it stays put on every page. Progress bar fills the bar; ⋯, favourite, lyrics, queue and AirPlay sit together by the volume.
+> - **Finder-style selection in song lists**: click, ⇧-click, ⌘-click, ⌘A (fast even on a whole library), double-click or Return to play; right-click and ⌘⌫ act on the selection; drag selected songs onto a playlist (with a count badge).
+> - **Undo / redo for playlist edits** (⌘Z / ⇧⌘Z, Edit menu): adding songs (drag or menu), removing songs, reordering.
+> - **Go to Artist / Go to Album** from a song's menu; the artist name under a song is a link.
+> - **Back / Forward** with the mouse side buttons, trackpad swipes and ⌘[ / ⌘] (Go menu).
+> - **Space plays / pauses** from anywhere in the window, except while typing.
+> - **Playlists screen**: multi-select and multi-delete; right-click to Play, Shuffle, Play Next or Add to Queue; drag a playlist onto Home to pin it; pin button on a playlist's page.
+> - **Pin artists** to Home, like albums and playlists. Deleting a playlist also removes its pin.
+> - **Remove from Playlist** in a playlist song's right-click menu.
+> - **Settings**: hide sidebar sections (Radio, Fresh Releases, Wrapped, library sections); turn off the weekly mood playlists.
+> - Clicks between the player bar's controls no longer reach whatever is underneath.
 > <!-- /fork-changes -->
 
 ---
