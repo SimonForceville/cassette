@@ -1,3 +1,23 @@
+# Cassette — personal fork
+
+> **This is a personal fork of [CassetteLab/cassette](https://github.com/CassetteLab/cassette), not the official app.**
+> Everything in this fork that differs from upstream was written by AI coding agents (Claude Code), directed and
+> tested by one user who wanted a more personalised Cassette on the Mac. It is purely agentic bug fixing and small
+> features — no human wrote or reviewed the code line by line. Changes were checked with the project's unit tests and
+> by clicking through the app in a macOS virtual machine, and then used day to day. Expect rough edges.
+>
+> - **macOS only.** The iOS and iPadOS targets were not built or tested in this fork.
+> - **Not affiliated with CassetteLab.** For the real app, releases and support, go to the upstream repository.
+> - Same licence as upstream (MPL-2.0). Upstream's README follows below, unchanged.
+>
+> ### What this fork changes (macOS)
+>
+> <!-- fork-changes -->
+> _Filled in as each change is tested and merged._
+> <!-- /fork-changes -->
+
+---
+
 # Cassette
 
 > A native iOS, iPadOS, and macOS client for Subsonic, OpenSubsonic, and Navidrome servers. Built for people who self-host their music.
