@@ -346,7 +346,9 @@ struct BottomPlayerBar: View {
             )
             .controlSize(.small)
             .tint(.secondary)
-            .frame(minWidth: 80)
+            // Fixed: a flexible slider made the hidden panel claim half the bar's free width,
+            // leaving a gap that the progress bar should fill.
+            .frame(width: 100)
 
             Image(systemName: "speaker.wave.3.fill")
                 .font(.system(size: 11))
