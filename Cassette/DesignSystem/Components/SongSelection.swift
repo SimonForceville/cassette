@@ -240,12 +240,30 @@ private struct SongListSelection: ViewModifier {
     @Environment(\.appContainer) private var container
     @State private var batchToAdd: SongBatch?
     @State private var pendingRemoval: Set<Int>?
+    @FocusState private var isListFocused: Bool
 
     private var isOnline: Bool { container?.serverState.isOnline == true }
 
     func body(content: Content) -> some View {
         content
             .environment(\.selectableListSelection, selection)
+            .focused($isListFocused)
+            .onAppear { SongListSelectAll.installIfNeeded() }
+            .onChange(of: isListFocused, initial: true) { _, focused in
+                if focused {
+                    let count = songs.count
+                    let binding = $selection
+                    SongListSelectAll.handler = { binding.wrappedValue = Set(0..<count) }
+                } else {
+                    SongListSelectAll.handler = nil
+                }
+            }
+            .onChange(of: songs.count) { _, count in
+                guard isListFocused else { return }
+                let binding = $selection
+                SongListSelectAll.handler = { binding.wrappedValue = Set(0..<count) }
+            }
+            .onDisappear { if isListFocused { SongListSelectAll.handler = nil } }
             .contextMenu(forSelectionType: Int.self) { indices in
                 menu(for: indices)
             } primaryAction: { indices in
@@ -395,6 +413,39 @@ private struct SongListSelection: ViewModifier {
             Label("Add to Favorites", systemImage: "star")
         }
         .disabled(!isOnline)
+    }
+}
+// MARK: - Select All
+
+/// ⌘A in a song list, done by Cassette rather than by the List.
+///
+/// SwiftUI's own Select All on a `List(selection:)` builds the row view of every selected row
+/// (`OutlineListCoordinator.onSelectSideEffects` → `viewAtColumn:row:makeIfNecessary:`). On the
+/// Songs screen that is the whole library: ⌘A on 9,000 songs froze the app for minutes. While a
+/// song list has keyboard focus, this monitor takes ⌘A and the list sets its selection itself.
+@MainActor
+enum SongListSelectAll {
+    /// Set by the focused song list; nil when none has focus, so ⌘A goes its usual way.
+    static var handler: (() -> Void)?
+    private static var monitor: Any?
+
+    static func installIfNeeded() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            nonisolated(unsafe) let mainThreadEvent = event
+            let consumed = MainActor.assumeIsolated { () -> Bool in
+                let e = mainThreadEvent
+                let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                    .subtracting([.capsLock, .numericPad, .function])
+                guard mods == .command, e.charactersIgnoringModifiers?.lowercased() == "a",
+                      let window = e.window, window.isKeyWindow,
+                      window.firstResponder is NSTableView,
+                      let handler else { return false }
+                handler()
+                return true
+            }
+            return consumed ? nil : event
+        }
     }
 }
 #endif
