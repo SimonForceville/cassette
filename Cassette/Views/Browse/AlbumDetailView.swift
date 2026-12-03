@@ -62,7 +62,20 @@ struct AlbumDetailView: View {
     @Environment(DominantColorExtractor.self) private var colorExtractor
     @Environment(ArtworkImageCache.self) private var artworkImageCache
     @Environment(\.colorScheme) private var colorScheme
-    @State private var viewModel: AlbumDetailViewModel?
+    /// Built while the first `body` runs, not in `.task`, so a revisit draws its cached content in the first frame.
+    @State private var viewModelHolder = ViewModelHolder<AlbumDetailViewModel>()
+    private var viewModel: AlbumDetailViewModel? {
+        viewModelHolder.resolve {
+            guard let c = container else { return nil }
+            return AlbumDetailViewModel(
+                albumId: albumId,
+                libraryService: c.libraryService,
+                downloadService: c.downloadService,
+                toastService: c.toastService,
+                serverState: c.serverState
+            )
+        }
+    }
     @State private var dominantColor: Color = .clear
     @State private var heroHeight: CGFloat = 680
     @State private var showDeleteAlert = false
@@ -361,16 +374,7 @@ struct AlbumDetailView: View {
         // NWPathMonitor flips isOnline — same pattern as AlbumDetailMacOS and
         // PlaylistDetailView.
         .task(id: container?.serverState.isOnline) {
-            guard let c = container else { return }
-            if viewModel == nil {
-                viewModel = AlbumDetailViewModel(
-                    albumId: albumId,
-                    libraryService: c.libraryService,
-                    downloadService: c.downloadService,
-                    toastService: c.toastService,
-                    serverState: c.serverState
-                )
-            }
+            guard container != nil else { return }
             await viewModel?.load()
         }
         .task(id: viewModel?.coverArtId) {

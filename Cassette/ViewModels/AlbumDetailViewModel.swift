@@ -42,6 +42,36 @@ final class AlbumDetailViewModel {
         self.downloadService = downloadService
         self.toastService = toastService
         self.serverState = serverState
+        seedFromCache()
+        // Nothing to draw yet: show the loading state from the first frame, as the view did while its model did not exist.
+        isLoading = songs.isEmpty
+    }
+
+    /// Draws the last server answer before the first frame, so a revisit opens with its rows already
+    /// there; `load()` then revalidates. Download flags are not cached: they are unknown until
+    /// `load()` reads them (a few milliseconds, no network), and the rows read them live anyway.
+    private func seedFromCache() {
+        guard serverState.isOnline,
+              let serverId = serverState.activeServer?.id,
+              let cached = libraryService.cachedAlbum(id: albumId, serverId: serverId),
+              !(cached.song ?? []).isEmpty else { return }
+        loadedAlbum = cached
+        apply(cached, downloadedIds: [])
+    }
+
+    private func apply(_ album: AlbumID3, downloadedIds: Set<String>) {
+        albumName = album.name
+        artistName = album.artist
+        year = album.year
+        genre = album.genre
+        songCount = album.songCount
+        coverArtId = album.coverArt
+        artistId = album.artistId
+        let fresh = (album.song ?? []).map { DisplayableSong(from: $0, isDownloaded: downloadedIds.contains($0.id)) }
+        // Revalidating returns the same album most of the time: leave the list alone then, so
+        // nothing re-renders and nothing moves under the user's pointer.
+        if fresh != songs { songs = fresh }
+        isOffline = false
     }
 
     func load() async {
@@ -67,25 +97,35 @@ final class AlbumDetailViewModel {
     }
 
     private func loadFromAPI(hasLocalCopy: Bool) async {
+        // The request goes out first and the local reads happen while it is in flight: they used to
+        // queue behind it, adding a round of disk and actor hops to every open.
+        let library = libraryService
+        let id = albumId
+        let fetch = Task { try await library.album(id: id) }
+        let serverId = serverState.activeServer?.id
+        var downloadedIds = Set<String>()
+        if let serverId { downloadedIds = await downloadService.downloadedSongIds(serverId: serverId) }
+        // A cached copy is already on screen with every row marked not downloaded; fix that now,
+        // not when the server answers.
+        if !songs.isEmpty, !hasLocalCopy, !downloadedIds.isEmpty {
+            songs = songs.map { $0.withDownloaded(downloadedIds.contains($0.id)) }
+        }
         do {
-            let apiAlbum = try await libraryService.album(id: albumId)
+            let apiAlbum = try await withTaskCancellationHandler {
+                try await fetch.value
+            } onCancel: {
+                fetch.cancel()
+            }
             // Empty-success guard: behind a captive proxy / Cloudflare-WARP edge the server
             // is reachable but answers 200 with no songs. That never throws, so the catch
             // below can't help — treat an empty result exactly like a failure and prefer the
             // downloaded copy before clobbering the UI with an empty state.
             if (apiAlbum.song ?? []).isEmpty, await keepLocalCopy(alreadyLoaded: hasLocalCopy) { return }
+            // Something is already on screen (the cached copy): an empty answer is not a reason to blank it.
+            if (apiAlbum.song ?? []).isEmpty, !songs.isEmpty { return }
             loadedAlbum = apiAlbum
-            guard let serverId = serverState.activeServer?.id else { return }
-            let downloadedIds = await downloadService.downloadedSongIds(serverId: serverId)
-            albumName = apiAlbum.name
-            artistName = apiAlbum.artist
-            year = apiAlbum.year
-            genre = apiAlbum.genre
-            songCount = apiAlbum.songCount
-            coverArtId = apiAlbum.coverArt
-            artistId = apiAlbum.artistId
-            songs = (apiAlbum.song ?? []).map { DisplayableSong(from: $0, isDownloaded: downloadedIds.contains($0.id)) }
-            isOffline = false
+            guard serverId != nil else { return }
+            apply(apiAlbum, downloadedIds: downloadedIds)
         } catch {
             // Server unreachable (airplane mode with stale isOnline, VPN-satisfied path,
             // server down): fall back to the downloaded copy before surfacing an error.

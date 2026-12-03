@@ -14,8 +14,11 @@ actor ServerService: ServerServiceProtocol {
     private let keychain: any KeychainServiceProtocol
     private let modelContainer: ModelContainer
     private let audioStreamCache: any AudioStreamCacheProtocol
+    /// Pages kept for instant reopening; a server that is removed or no longer active takes its pages with it.
+    private let pageCache: PageCache?
 
-    init(state: ServerState, keychain: any KeychainServiceProtocol, modelContainer: ModelContainer, audioStreamCache: any AudioStreamCacheProtocol) {
+    init(state: ServerState, keychain: any KeychainServiceProtocol, modelContainer: ModelContainer, audioStreamCache: any AudioStreamCacheProtocol, pageCache: PageCache? = nil) {
+        self.pageCache = pageCache
         self.state = state
         self.keychain = keychain
         self.modelContainer = modelContainer
@@ -84,6 +87,7 @@ actor ServerService: ServerServiceProtocol {
             }
         }
 
+        pageCache?.clear(server: id)
         // Best-effort: an orphaned Keychain entry is harmless if this fails.
         try? await keychain.delete(forKey: credKey)
     }
@@ -105,6 +109,7 @@ actor ServerService: ServerServiceProtocol {
 
         // Best-effort: clear the audio cache for every server that is no longer active.
         let othersToClean = allServerIds.filter { $0 != id }
+        for serverId in othersToClean { pageCache?.clear(server: serverId) }
         guard !othersToClean.isEmpty else {
             Logger.server.debug("No other servers to clean cache for at switch.")
             return

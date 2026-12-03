@@ -63,7 +63,21 @@ struct PlaylistDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(DominantColorExtractor.self) private var colorExtractor
     @Environment(\.colorScheme) private var colorScheme
-    @State private var viewModel: PlaylistDetailViewModel?
+    /// Built while the first `body` runs, not in `.task`, so a revisit draws its cached content in the first frame.
+    @State private var viewModelHolder = ViewModelHolder<PlaylistDetailViewModel>()
+    private var viewModel: PlaylistDetailViewModel? {
+        viewModelHolder.resolve {
+            guard let c = container else { return nil }
+            return PlaylistDetailViewModel(
+                playlistId: playlistId,
+                libraryService: c.libraryService,
+                downloadService: c.downloadService,
+                playlistService: c.playlistService,
+                toastService: c.toastService,
+                serverState: c.serverState
+            )
+        }
+    }
     @State private var dominantColor: Color = .clear
     /// A user-picked gradient spec (if any) -> the hero renders CRISP from it instead of the JPEG. Resolved
     /// from PlaylistCoverStore on appear + after an edit (coverRefreshID). Nil for photo / server cover.
@@ -403,17 +417,7 @@ struct PlaylistDetailView: View {
         // Keyed on connectivity so the list re-loads from the right source when
         // NWPathMonitor flips isOnline — same pattern as PlaylistDetailMacOS.
         .task(id: container?.serverState.isOnline) {
-            guard let c = container else { return }
-            if viewModel == nil {
-                viewModel = PlaylistDetailViewModel(
-                    playlistId: playlistId,
-                    libraryService: c.libraryService,
-                    downloadService: c.downloadService,
-                    playlistService: c.playlistService,
-                    toastService: c.toastService,
-                    serverState: c.serverState
-                )
-            }
+            guard container != nil else { return }
             await viewModel?.load()
         }
         .task(id: effectiveCoverArtId) {

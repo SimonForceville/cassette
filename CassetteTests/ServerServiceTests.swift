@@ -4,6 +4,7 @@
 // See LICENSE file in the project root for full license information.
 
 import Testing
+import SwiftSonic
 import Foundation
 import SwiftData
 @testable import Cassette
@@ -53,13 +54,13 @@ final class MockAudioStreamCache: AudioStreamCacheProtocol {
 @MainActor
 struct ServerServiceTests {
 
-    private func makeService(keychain: MockKeychain? = nil) throws -> (ServerService, ServerState) {
+    private func makeService(keychain: MockKeychain? = nil, pageCache: PageCache? = nil) throws -> (ServerService, ServerState) {
         // Default argument expressions are nonisolated — resolve the @MainActor
         // mock inside the MainActor method body instead.
         let keychain = keychain ?? MockKeychain()
         let container = try ModelContainer.cassette(inMemory: true)
         let state = ServerState()
-        let service = ServerService(state: state, keychain: keychain, modelContainer: container, audioStreamCache: MockAudioStreamCache())
+        let service = ServerService(state: state, keychain: keychain, modelContainer: container, audioStreamCache: MockAudioStreamCache(), pageCache: pageCache)
         return (service, state)
     }
 
@@ -187,6 +188,26 @@ struct ServerServiceTests {
     }
 
     // MARK: removeServer
+
+    @Test("removing a server drops the pages cached for it, and only for it")
+    func removeServer_clearsItsPageCache() async throws {
+        let pages = PageCache()
+        let (service, state) = try makeService(pageCache: pages)
+        try await service.addServer(
+            displayName: "S", baseURL: "https://s.example.com",
+            username: "u", password: "p", customHeaders: [:]
+        )
+        let id = try #require(state.servers.first).id
+        let other = UUID()
+        let album = AlbumID3(id: "al", name: "Album", songCount: 1, duration: 1, song: [Song(id: "s", title: "S")])
+        pages.storeAlbum(album, server: id, token: pages.beginFetch())
+        pages.storeAlbum(album, server: other, token: pages.beginFetch())
+
+        try await service.removeServer(id: id)
+
+        #expect(pages.album(id: "al", server: id) == nil)
+        #expect(pages.album(id: "al", server: other) != nil)
+    }
 
     @Test func removeServer_removesFromStateAndClearsActive() async throws {
         let (service, state) = try makeService()

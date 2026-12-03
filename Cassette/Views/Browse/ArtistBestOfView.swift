@@ -19,7 +19,20 @@ struct ArtistBestOfView: View {
     @Environment(\.appContainer) private var container
     @Environment(DominantColorExtractor.self) private var colorExtractor
     @Environment(\.colorScheme) private var colorScheme
-    @State private var viewModel: ArtistBestOfViewModel?
+    /// Built while the first `body` runs, not in `.task`, so a revisit draws its cached content in the first frame.
+    @State private var viewModelHolder = ViewModelHolder<ArtistBestOfViewModel>()
+    private var viewModel: ArtistBestOfViewModel? {
+        viewModelHolder.resolve {
+            guard let c = container else { return nil }
+            return ArtistBestOfViewModel(
+                artistId: artistId,
+                artistName: artistName,
+                libraryService: c.libraryService,
+                downloadService: c.downloadService,
+                serverState: c.serverState
+            )
+        }
+    }
     @State private var dominantColor: Color = .clear
     /// Selected rows, as positions in `songs` (macOS only; iOS lists are not selectable).
     @State private var selectedRows: Set<Int> = []
@@ -80,16 +93,7 @@ struct ArtistBestOfView: View {
         .toolbarColorScheme(theme.isThemed ? (theme.isLight ? .light : .dark) : nil, for: .navigationBar)
         #endif
         .task {
-            guard let c = container else { return }
-            if viewModel == nil {
-                viewModel = ArtistBestOfViewModel(
-                    artistId: artistId,
-                    artistName: artistName,
-                    libraryService: c.libraryService,
-                    downloadService: c.downloadService,
-                    serverState: c.serverState
-                )
-            }
+            guard container != nil else { return }
             await viewModel?.load()
         }
         .task(id: effectiveCoverArtId) {

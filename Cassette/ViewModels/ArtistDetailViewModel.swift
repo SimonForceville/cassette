@@ -66,6 +66,64 @@ final class ArtistDetailViewModel {
         self.recommendationService = recommendationService
         self.imageResolver = imageResolver
         self.serverState = serverState
+        seedFromCache()
+    }
+
+    /// Draws the last server answer before the first frame, so a revisit opens with its albums and
+    /// biography already there; `load()` then revalidates.
+    private func seedFromCache() {
+        guard serverState.isOnline, let serverId = serverState.activeServer?.id else { return }
+        if let cached = libraryService.cachedArtist(id: artistId, serverId: serverId), !(cached.album ?? []).isEmpty {
+            artist = cached
+        }
+        if let info = libraryService.cachedArtistInfo(forArtistID: artistId, serverId: serverId) {
+            applyArtistInfo(info)
+            isLoadingArtistInfo = false
+        }
+    }
+
+    /// Everything the artist page shows from the network, started together: the discography, the
+    /// biography, similar artists and (iOS) top and liked songs. They used to run one after the
+    /// other, so each section waited for every round trip before it. Offline there is nothing to
+    /// ask, and `load()` alone reads the downloaded copy.
+    func loadAll(includeTopAndLikedSongs: Bool) async {
+        guard serverState.isOnline else {
+            await load()
+            return
+        }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in await self.load() }
+            group.addTask { @MainActor in await self.loadArtistInfo() }
+            group.addTask { @MainActor in await self.loadSimilarArtists() }
+            if includeTopAndLikedSongs {
+                group.addTask { @MainActor in await self.loadTopSongs() }
+                group.addTask { @MainActor in await self.loadLikedSongs() }
+            }
+        }
+        // The server turned out to be unreachable and the downloaded copy took over while the
+        // online sections were still in flight: they have nothing to show.
+        if isOffline { clearOnlineSections() }
+    }
+
+    private func clearOnlineSections() {
+        topSongs = []
+        likedSongs = []
+        similarArtists = []
+        biography = nil
+        lastFmURL = nil
+        isLoadingTopSongs = false
+        isLoadingLikedSongs = false
+        isLoadingSimilarArtists = false
+        isLoadingArtistInfo = false
+    }
+
+    /// What the page draws from an artist: enough to tell whether a revalidation changed anything.
+    /// (`ArtistID3 ==` compares ids only, so it cannot.)
+    private static func signature(_ artist: ArtistID3) -> [String] {
+        [artist.name, artist.coverArt ?? "", String(artist.albumCount ?? -1), artist.starred == nil ? "0" : "1"]
+            + (artist.album ?? []).map { a in
+                "\(a.id)|\(a.name)|\(a.year ?? 0)|\(a.songCount)|\(a.duration)|\(a.coverArt ?? "")|\(a.artist ?? "")|\(a.genre ?? "")|\(a.starred == nil ? 0 : 1)"
+            }
     }
 
     /// Three-tier load, mirroring AlbumDetailViewModel: online → API, with the downloaded copy standing in
@@ -94,7 +152,11 @@ final class ArtistDetailViewModel {
             // Empty-success guard: behind a captive proxy the server answers 200 with no albums.
             // That never throws, so prefer the downloaded copy over an empty screen.
             if (fetched.album ?? []).isEmpty, await keepLocalCopy(alreadyLoaded: hasLocalCopy) { return }
-            artist = fetched
+            // Something is already on screen (the cached copy): an empty answer is not a reason to blank it.
+            if (fetched.album ?? []).isEmpty, !(artist?.album ?? []).isEmpty { return }
+            // Revalidating returns the same discography most of the time: leave it alone then, so the
+            // grid does not re-render and nothing moves under the user's pointer.
+            if artist.map(Self.signature) != Self.signature(fetched) || isOffline { artist = fetched }
             isOffline = false
         } catch {
             // Server unreachable (stale isOnline, VPN-satisfied path, server down): the downloaded
@@ -149,15 +211,7 @@ final class ArtistDetailViewModel {
         offlineTracks = data.tracks
         // The online-only sections have nothing to fetch: clear their loading flags so the view
         // collapses them instead of showing skeletons that never resolve.
-        topSongs = []
-        likedSongs = []
-        similarArtists = []
-        biography = nil
-        lastFmURL = nil
-        isLoadingTopSongs = false
-        isLoadingLikedSongs = false
-        isLoadingSimilarArtists = false
-        isLoadingArtistInfo = false
+        clearOnlineSections()
         isOffline = true
         return true
     }
@@ -165,7 +219,8 @@ final class ArtistDetailViewModel {
     /// Top songs (getTopSongs takes the artist NAME) — call after `load()` so `artist?.name` is set.
     func loadTopSongs() async {
         guard !isOffline else { isLoadingTopSongs = false; return }
-        guard let name = artist?.name else { isLoadingTopSongs = false; return }
+        // `artistName` is what the click carried: enough to start before the artist has loaded.
+        guard let name = artist?.name ?? artistName else { isLoadingTopSongs = false; return }
         isLoadingTopSongs = true
         defer { isLoadingTopSongs = false }
         do {
@@ -200,16 +255,19 @@ final class ArtistDetailViewModel {
         defer { isLoadingArtistInfo = false }
         do {
             let info = try await libraryService.getArtistInfo(forArtistID: artistId, count: 20)
-            let cleaned = info.biography?.strippingArtistBioMarkup
-            biography = (cleaned?.isEmpty ?? true) ? nil : cleaned
-            lastFmURL = info.lastFmUrl.flatMap(URL.init(string:))
+            applyArtistInfo(info)
         } catch {
             Logger.recommendations.warning("artistInfo failed for \(self.artistId): \(error)")
         }
     }
 
-    // Called from the view's .task after load() returns so artist loading and
-    // index/network calls from similar artists never compete on the same server.
+    private func applyArtistInfo(_ info: ArtistInfo) {
+        let cleaned = info.biography?.strippingArtistBioMarkup
+        biography = (cleaned?.isEmpty ?? true) ? nil : cleaned
+        lastFmURL = info.lastFmUrl.flatMap(URL.init(string:))
+    }
+
+    /// Similar artists come from `recommendationService`; started alongside `load()` by `loadAll`.
     func loadSimilarArtists() async {
         guard !isOffline else { isLoadingSimilarArtists = false; return }
         isLoadingSimilarArtists = true
