@@ -86,8 +86,33 @@ private struct PlaybackSettingsTab: View {
 // MARK: - General tab
 
 private struct GeneralSettingsTab: View {
+    @AppStorage(SidebarSection.hiddenSectionsKey) private var hiddenSectionsRaw = ""
+
+    private func isShownBinding(_ section: SidebarSection) -> Binding<Bool> {
+        Binding(
+            get: { !SidebarSection.decodeHidden(hiddenSectionsRaw).contains(section) },
+            set: { isShown in
+                var hidden = SidebarSection.decodeHidden(hiddenSectionsRaw)
+                if isShown { hidden.remove(section) } else { hidden.insert(section) }
+                hiddenSectionsRaw = SidebarSection.encodeHidden(hidden)
+            }
+        )
+    }
+
     var body: some View {
         Form {
+            Section {
+                ForEach(SidebarSection.hideable) { section in
+                    Toggle(isOn: isShownBinding(section)) {
+                        Label(section.displayLabel, systemImage: section.systemImage)
+                    }
+                }
+            } header: {
+                Text("Sidebar")
+            } footer: {
+                Text("Hidden sections disappear from the sidebar. Home is always shown.")
+            }
+
             Section {
                 LabeledContent("Theme") {
                     Text("Follow System")
