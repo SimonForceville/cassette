@@ -33,6 +33,9 @@ struct CoverArtCard: View {
         CoverArtView(id: id, size: Int(size * 2), tier: tier, cornerRadius: cornerRadius, placeholderSystemImage: placeholderSystemImage, initialImage: initialImage)  // 2× for @2x sharpness
             .frame(width: size, height: size)
             .cassetteCoverStyle(cornerRadius: cornerRadius)
+            #if os(macOS)
+            .onAppear { PerfProbe.contentAppeared() }
+            #endif
     }
 }
 

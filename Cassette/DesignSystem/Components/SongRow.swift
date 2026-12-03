@@ -170,6 +170,9 @@ struct SongRow: View {
         .task(id: song.id) {
             coverImage = await artworkImageCache.load(coverArtId: song.coverArtId ?? song.id)
         }
+        #if os(macOS)
+        .onAppear { PerfProbe.contentAppeared() }
+        #endif
     }
 
     var body: some View {
