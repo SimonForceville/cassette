@@ -62,7 +62,17 @@ struct ArtistsListMacOS: View {
                         LazyVGrid(columns: columns, spacing: 32) {
                             ForEach(allArtists) { artist in
                                 NavigationLink(value: HomeDestination.artist(artist)) {
+                                    // On the card, inside the link, as every other grid has it.
+                                    // Wrapped around the link, clicks stopped opening the artist:
+                                    // SwiftUI reported no destination visible from the link.
                                     ArtistGridCard(artist: artist)
+                                        .collectionContextMenu(
+                                            itemType: .artist,
+                                            itemId: artist.id,
+                                            displayName: artist.name,
+                                            displaySubtitle: String(localized: "Artist"),
+                                            coverArtId: artist.coverArt
+                                        )
                                 }
                                 .buttonStyle(.plain)
                                 .id(artist.id)
