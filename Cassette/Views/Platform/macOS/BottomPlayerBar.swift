@@ -57,36 +57,34 @@ struct BottomPlayerBar: View {
             playbackControls
                 .padding(.horizontal, 16)
 
-            centerBlock
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 12)
+            nowPlayingInfo
+                .frame(width: isCompact ? 170 : 250, alignment: .leading)
+                .padding(.trailing, 16)
 
-            if !isCompact {
-                secondaryActions
-                    .padding(.horizontal, 16)
-            }
-        }
-        .frame(height: 50)
-        .background {
-            if #available(macOS 26.0, *) {
-                Capsule()
-                    .fill(.clear)
-                    .glassEffect(.regular, in: Capsule())
+            // The progress bar takes whatever width the bar has left.
+            if isLiveStream {
+                Spacer(minLength: 0)
             } else {
-                Capsule()
-                    .fill(.ultraThinMaterial)
+                thinScrubber
+                    .frame(maxWidth: .infinity)
             }
+
+            // Everything that acts on the current song sits together on the right, next to volume.
+            Group {
+                if isCompact {
+                    if !noTrack { ellipsisMenu }
+                } else {
+                    secondaryActions
+                }
+            }
+            .padding(.horizontal, 16)
         }
-        .overlay {
-            Capsule()
-                .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
-        }
-        .shadow(color: .black.opacity(0.15), radius: 10, y: 2)
-        // The glass/material capsule is drawn as a background, which SwiftUI does not hit-test,
-        // and the gaps between the controls are empty. Without an explicit shape a click there
-        // fell through to whatever scrolled underneath the bar — a song row, which then played.
-        // The whole capsule must swallow clicks; the controls inside still get theirs first.
-        .contentShape(Capsule())
+        .frame(height: CassetteMacOSLayout.playerBarHeight)
+        // Docked in RootViewMacOS's bottom strip, which draws the background and the hairline.
+        .frame(maxWidth: .infinity)
+        // The gaps between controls are empty; claim them so a click there never reaches
+        // anything else. The controls still get theirs first.
+        .contentShape(Rectangle())
         .onTapGesture { }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .onChange(of: isCompact) { _, compact in
@@ -116,36 +114,23 @@ struct BottomPlayerBar: View {
 
     // MARK: - Center Block
 
-    @ViewBuilder
-    private var centerBlock: some View {
-        VStack(spacing: 3) {
-            HStack(alignment: .center, spacing: 10) {
-                artworkThumbnail
+    private var nowPlayingInfo: some View {
+        HStack(alignment: .center, spacing: 10) {
+            artworkThumbnail
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(displayTitle)
-                        .font(.system(size: 12, weight: .semibold))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(displayTitle)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .foregroundStyle(!hasContent ? .secondary : .primary)
+                if isLiveStream {
+                    liveIndicator
+                } else {
+                    Text(artistAlbumLine)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.primary.opacity(0.6))
                         .lineLimit(1)
-                        .foregroundStyle(!hasContent ? .secondary : .primary)
-                    if isLiveStream {
-                        liveIndicator
-                    } else {
-                        Text(artistAlbumLine)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.primary.opacity(0.6))
-                            .lineLimit(1)
-                    }
                 }
-
-                Spacer(minLength: 0)
-
-                if !noTrack {
-                    ellipsisMenu
-                }
-            }
-
-            if !isLiveStream {
-                thinScrubber
             }
         }
     }
@@ -364,7 +349,9 @@ struct BottomPlayerBar: View {
             )
             .controlSize(.small)
             .tint(.secondary)
-            .frame(minWidth: 80)
+            // Fixed: a flexible slider made the hidden panel claim half the bar's free width,
+            // leaving a gap that the progress bar should fill.
+            .frame(width: 100)
 
             Image(systemName: "speaker.wave.3.fill")
                 .font(.system(size: 11))
@@ -385,7 +372,9 @@ struct BottomPlayerBar: View {
     private var secondaryActions: some View {
         HStack(spacing: 8) {
             // Swap between icons and volume slider; volume button stays anchored on the right.
-            ZStack {
+            // Trailing, so the icons sit against the volume button rather than at the far edge
+            // of the wider slider panel.
+            ZStack(alignment: .trailing) {
                 secondaryIconsGroup
                     .opacity(showVolumeSlider ? 0 : 1)
                     .allowsHitTesting(!showVolumeSlider)
@@ -418,6 +407,12 @@ struct BottomPlayerBar: View {
 
     private var secondaryIconsGroup: some View {
         HStack(spacing: 12) {
+            // In this group rather than beside it, so it sits right next to the star; the
+            // volume slider replaces the whole group.
+            if !noTrack {
+                ellipsisMenu
+            }
+
             // Favouriting what is playing was two clicks into the … menu; ⌘L and this star are
             // the same action, reachable without aiming.
             Button {

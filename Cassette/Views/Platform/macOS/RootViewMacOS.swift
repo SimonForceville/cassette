@@ -22,6 +22,9 @@ struct RootViewMacOS: View {
     @AppStorage(SidebarSection.hiddenSectionsKey) private var hiddenSectionsRaw = ""
 
     private var hiddenSections: Set<SidebarSection> { SidebarSection.decodeHidden(hiddenSectionsRaw) }
+    /// Where the sidebar ends, so the player strip can put the server row under the sidebar and
+    /// the player under the content.
+    @State private var sidebarMaxX: CGFloat = 0
 
     var body: some View {
         commandHandlers(mainContent)
@@ -32,39 +35,29 @@ struct RootViewMacOS: View {
             MainWindowConfigurator(isFullPlayerVisible: isShowingFullPlayer)
                 .frame(width: 0, height: 0)
 
-            NavigationSplitView(columnVisibility: $columnVisibility) {
-                sidebarContent
-            } detail: {
-                detailContent
-                    // Content margins rather than a safeAreaInset: an inset shrinks the scroll
-                    // view, leaving a strip that belongs to no scroll view and answers neither
-                    // click nor scroll wheel. Margins keep the scroll view full height and inset
-                    // its content instead. Verified to propagate from here into the Lists nested
-                    // inside the NavigationStack below.
-                    .contentMargins(.bottom, CassetteMacOSLayout.playerBarReservedHeight, for: .scrollContent)
+            // The player is docked in a strip under the whole split view, not inside the detail
+            // column: a NavigationSplitView takes over a NavigationStack in its detail column, and
+            // a pushed page replaced everything wrapped around the stack, bar included. Outside
+            // the split view, every page — root or pushed — ends above the strip, so nothing
+            // scrolls under the bar or fades. The server row sits in the strip's sidebar part,
+            // so both share one top line.
+            VStack(spacing: 0) {
+                NavigationSplitView(columnVisibility: $columnVisibility) {
+                    sidebarContent
+                        // Measured on the sidebar, which stays put: a modifier on the detail
+                        // column's stack lands on its root page, which slides away on a push.
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxX } action: {
+                            sidebarMaxX = $0
+                        }
+                } detail: {
+                    detailContent
+                }
+                .navigationSplitViewStyle(.balanced)
+                .searchable(text: $searchQuery, placement: .sidebar)
+                .searchFocused($isSearchFocused)
+
+                playerStrip
             }
-            .navigationSplitViewStyle(.balanced)
-            .overlay(alignment: .bottom) {
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.6), location: 0.5),
-                        .init(color: Color(nsColor: .windowBackgroundColor), location: 1),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 80)
-                .allowsHitTesting(false)
-            }
-            .overlay(alignment: .bottom) {
-                BottomPlayerBar(onArtworkTap: { withAnimation { isShowingFullPlayer = true } })
-                    .frame(maxWidth: 600)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 16)
-            }
-            .searchable(text: $searchQuery, placement: .sidebar)
-            .searchFocused($isSearchFocused)
 
             if isShowingFullPlayer {
                 FullPlayerExpandedView(isPresented: $isShowingFullPlayer)
@@ -245,9 +238,6 @@ struct RootViewMacOS: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            userFooter
-        }
         .onAppear { localPinnedItems = pinnedItems }
         .onChange(of: pinnedItems.count) { _, _ in localPinnedItems = pinnedItems }
     }
@@ -311,27 +301,38 @@ struct RootViewMacOS: View {
     @ViewBuilder
     private var userFooter: some View {
         if let server = container?.serverState.activeServer {
-            VStack(spacing: 0) {
-                Divider()
-                HStack(spacing: 8) {
-                    Image(systemName: "server.rack")
+            HStack(spacing: 8) {
+                Image(systemName: "server.rack")
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(server.displayName)
+                        .font(.callout)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                    Text(server.username)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(server.displayName)
-                            .font(.callout)
-                            .fontWeight(.medium)
-                            .lineLimit(1)
-                        Text(server.username)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer()
+                        .lineLimit(1)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                Spacer()
             }
+            .padding(.horizontal, 12)
         }
+    }
+
+    /// The bottom strip: the server row under the sidebar, the player under the content, one
+    /// hairline across both.
+    private var playerStrip: some View {
+        HStack(spacing: 0) {
+            if columnVisibility != .detailOnly, sidebarMaxX > 0 {
+                userFooter
+                    .frame(width: sidebarMaxX, alignment: .leading)
+            }
+            BottomPlayerBar(onArtworkTap: { withAnimation { isShowingFullPlayer = true } })
+        }
+        .frame(height: CassetteMacOSLayout.playerBarHeight)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
     }
 
     // MARK: - Detail
