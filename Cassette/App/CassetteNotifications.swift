@@ -55,6 +55,16 @@ func postPlaylistDeleted() {
     NotificationCenter.default.post(name: .cassettePlaylistDeleted, object: nil)
 }
 
+/// A playlist's songs changed outside the screen showing it (an undo or a redo). The playlist's detail screen and
+/// the playlist list observe this to reload.
+func postPlaylistContentsChanged(playlistId: String) {
+    NotificationCenter.default.post(
+        name: .cassettePlaylistContentsChanged,
+        object: nil,
+        userInfo: ["playlistId": playlistId]
+    )
+}
+
 extension Notification.Name {
     static let cassetteTogglePlayPause = Notification.Name("cassette.togglePlayPause")
     static let cassetteSkipNext = Notification.Name("cassette.skipNext")
@@ -77,4 +87,5 @@ extension Notification.Name {
     static let cassetteNavigateToArtist   = Notification.Name("cassetteNavigateToArtist")
     static let cassetteNavigateToPlaylist = Notification.Name("cassetteNavigateToPlaylist")
     static let cassettePlaylistDeleted    = Notification.Name("cassette.playlistDeleted")
+    static let cassettePlaylistContentsChanged = Notification.Name("cassette.playlistContentsChanged")
 }

@@ -93,6 +93,10 @@ struct PlaylistListView: View {
         .onReceive(NotificationCenter.default.publisher(for: .cassettePlaylistDeleted)) { _ in
             Task { await viewModel?.load() }
         }
+        // An undo or redo changed a playlist's songs, so its song count and duration here are stale.
+        .onReceive(NotificationCenter.default.publisher(for: .cassettePlaylistContentsChanged)) { _ in
+            Task { await viewModel?.load() }
+        }
     }
 
     @ViewBuilder

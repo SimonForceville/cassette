@@ -16,6 +16,14 @@ protocol PlaylistServiceProtocol: AnyObject, Sendable {
     func addTracks(playlistId: String, songs: [Song]) async throws
     func removeTracks(playlistId: String, indices: [Int]) async throws
     func reorderTracks(playlistId: String, orderedSongIds: [String]) async throws
+    /// Undo of an add. Reads the playlist fresh from the server and removes its last `songIds.count` entries only
+    /// when they are exactly `songIds`, in order. Returns false, changing nothing, when they are not: the playlist
+    /// was edited since, and removing by position would take out the wrong songs.
+    func removeAppendedTracks(playlistId: String, songIds: [String]) async throws -> Bool
+    /// Undo of a remove (and redo of it): writes `orderedSongIds` as the whole playlist, the way `reorderTracks`
+    /// does, then drops the cached copies, since the song count and duration changed too. `restoredSongs` are the
+    /// songs this brings back; a downloaded playlist downloads them again.
+    func restoreTracks(playlistId: String, orderedSongIds: [String], restoredSongs: [Song]) async throws
     /// Deletes the playlist on the server. `purgeDownloads`: when true, also removes the downloaded files and the
     /// client-side cover choice for this playlist; when false, the server delete keeps any local downloads (an
     /// intentional offline orphan). Local state is only touched after a confirmed server delete.
