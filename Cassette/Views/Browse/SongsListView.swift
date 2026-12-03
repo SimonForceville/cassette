@@ -46,7 +46,8 @@ struct SongsListView: View {
                     libraryService: container.libraryService,
                     downloadService: container.downloadService,
                     toastService: container.toastService,
-                    serverState: container.serverState
+                    serverState: container.serverState,
+                    cache: container.songsLibraryCache
                 )
             }
             guard container.serverState.isOnline else { return }
@@ -72,7 +73,7 @@ struct SongsListView: View {
                 systemImage: "exclamationmark.triangle",
                 title: "Unable to Load Songs",
                 subtitle: LocalizedStringKey(error.displayMessage),
-                action: error.retryAction { Task { await vm.load(sort: songSort) } }
+                action: error.retryAction { Task { await vm.load(sort: songSort, force: true) } }
             )
         } else if vm.displaySongs.isEmpty {
             EmptyStateView(
@@ -109,6 +110,17 @@ struct SongsListView: View {
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
                 }
+                if vm.isLoadingMore {
+                    // Only the first page is in so far; the rest is still arriving.
+                    HStack(spacing: CassetteSpacing.s) {
+                        ProgressView().controlSize(.small)
+                        Text("\(vm.loadedCount.formatted()) songs loaded…")
+                            .font(.cassetteCaption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                }
                 playShuffleHeader(vm, songs)
                 // The rows' @Query is keyed on the server id, so they wait for the active server
                 // rather than being built against a placeholder that matches nothing.
@@ -134,7 +146,10 @@ struct SongsListView: View {
             )
             #endif
             .miniPlayerBottomMargin()
-            .refreshable { await vm.load(sort: songSort) }
+            // Rows are selected by position; once the list under them changes (a refresh landed,
+            // the sort moved) those positions name other songs.
+            .onChange(of: vm.listRevision) { selectedRows = [] }
+            .refreshable { await vm.load(sort: songSort, force: true) }
             .bulkDownloadConfirmation(trackCount: downloadWarningCount, isPresented: $showDownloadWarning) {
                 Task { await vm.downloadAll() }
             }

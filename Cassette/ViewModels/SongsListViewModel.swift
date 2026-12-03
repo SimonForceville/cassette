@@ -11,7 +11,8 @@ import SwiftSonic
 @Observable
 @MainActor
 final class SongsListViewModel {
-    /// The sorted, display-ready list — populated once loading finishes (or when the sort changes).
+    /// The sorted, display-ready list — from the cache at once when there is one, else the first page,
+    /// then the whole library once loading finishes (and again when the sort changes).
     private(set) var displaySongs: [DisplayableSong] = []
     /// First row index for each title initial, for the A–Z jump bar. Built off-main with
     /// `displaySongs`: deriving it in the view meant a pass over the whole library on every render.
@@ -33,12 +34,30 @@ final class SongsListViewModel {
     /// same behaviour the album and playlist lists have.
     private(set) var downloadingIds: Set<String> = []
 
+    /// True while a cold load shows only the first page(s) and more are still being fetched.
+    private(set) var isLoadingMore = false
+    /// Bumped whenever `displaySongs` is replaced by a different list, so the view can drop a
+    /// selection that was made in positions that no longer mean the same songs.
+    private(set) var listRevision = 0
+
     private var rawSongs: [Song] = []
+    /// Which cached list `rawSongs` is, or nil while it is a partial or uncached one.
+    private var rawKey: SongsCacheKey?
+    private var rawGeneration: Int?
+    /// Identifies the latest `load`; an older one that wakes up after an `await` bails out.
+    private var loadGeneration = 0
+    /// Identifies the latest display computation, for the same reason.
+    private var displaySerial = 0
     private var currentSort: SongSort = .title
     private let libraryService: any LibraryServiceProtocol
     private let downloadService: any DownloadServiceProtocol
     private let toastService: ToastService
     private let serverState: ServerState
+    private let cache: SongsLibraryCache
+
+    /// Pages fetched in parallel after the first. Enough to cut the wait, few enough to be gentle
+    /// on a small self-hosted server.
+    private static let pageConcurrency = 3
 
     /// 1000/page keeps the number of round-trips low while staying responsive. The cap is only a backstop
     /// against a server that ignores `songOffset` (metadata is light, so memory isn't the limit).
@@ -49,47 +68,87 @@ final class SongsListViewModel {
         libraryService: any LibraryServiceProtocol,
         downloadService: any DownloadServiceProtocol,
         toastService: ToastService,
-        serverState: ServerState
+        serverState: ServerState,
+        cache: SongsLibraryCache
     ) {
         self.libraryService = libraryService
         self.downloadService = downloadService
         self.toastService = toastService
         self.serverState = serverState
+        self.cache = cache
     }
 
-    /// Pages the whole library (server order), updating `loadedCount` as it goes, then sorts off-main.
-    func load(sort: SongSort) async {
+    /// Shows the library, as fast as what is at hand allows:
+    ///
+    /// 1. A cached copy (memory, else the snapshot on disk) is shown at once. If it was refreshed
+    ///    within the cache's freshness window and `force` is false, that is all: no network.
+    /// 2. Otherwise the library is paged. With nothing cached, the first page is published as soon
+    ///    as it arrives (`isLoadingMore` marks the list as partial) and the full sorted list
+    ///    replaces it when the remaining pages are in. With a cached copy on screen, the refresh
+    ///    is silent and swaps in atomically at the end.
+    ///
+    /// A failed refresh never replaces a cached list with a partial one.
+    func load(sort: SongSort, force: Bool = false) async {
         currentSort = sort
-        rawSongs = []
-        displaySongs = []
-        loadedCount = 0
-        didTruncate = false
+        loadGeneration += 1
+        let generation = loadGeneration
         error = nil
         isLoading = true
-        defer { isLoading = false }
-
-        var offset = 0
-        var seen = Set<String>()
-        do {
-            while rawSongs.count < Self.safetyCap {
-                let page = try await libraryService.allSongs(offset: offset, count: Self.pageSize)
-                if page.isEmpty { break }
-                // No-progress guard: if a full page adds no new ids, the server is ignoring the offset —
-                // stop instead of looping forever.
-                let fresh = page.filter { seen.insert($0.id).inserted }
-                if fresh.isEmpty { break }
-                rawSongs.append(contentsOf: fresh)
-                loadedCount = rawSongs.count
-                if page.count < Self.pageSize { break } // last (short) page
-                offset += Self.pageSize
+        defer {
+            if generation == loadGeneration {
+                isLoading = false
+                isLoadingMore = false
             }
-            if rawSongs.count >= Self.safetyCap { didTruncate = true }
-            Logger.library.info("All Songs loaded \(self.rawSongs.count, privacy: .public) songs (truncated=\(self.didTruncate, privacy: .public))")
-        } catch {
-            Logger.library.error("All Songs load failed: \(error, privacy: .public)")
-            self.error = UserFacingError.from(error)
         }
-        await recomputeDisplay()
+
+        let key = serverState.activeServer.map(SongsCacheKey.init(server:))
+        if key == nil || key != rawKey {
+            // Another server or music folder (or none): what is on screen is a different library.
+            resetList()
+        }
+
+        let entry: SongsLibraryCache.Entry?
+        if let key { entry = await cache.restore(for: key) } else { entry = nil }
+        guard generation == loadGeneration else { return }
+        if let key, let entry, rawGeneration != entry.generation {
+            await adopt(entry, key: key)
+            guard generation == loadGeneration else { return }
+        }
+        let hasCachedList = entry != nil
+        if let entry, !force, cache.isFresh(entry) {
+            Logger.library.info("All Songs: cached list is fresh, skipping refresh")
+            await refreshPendingDownloadCount()
+            return
+        }
+
+        loadedCount = rawSongs.count
+        let outcome = await fetchLibrary(generation: generation, publishFirstPage: !hasCachedList)
+        guard generation == loadGeneration, !outcome.wasCancelled else { return }
+
+        if let failure = outcome.failure {
+            Logger.library.error("All Songs load failed: \(failure, privacy: .public)")
+            if hasCachedList { return } // keep the last good list rather than a partial one
+            self.error = UserFacingError.from(failure)
+            // Show whatever did arrive, uncached: it is not the whole library.
+            rawSongs = outcome.songs
+            rawKey = nil
+            rawGeneration = nil
+            didTruncate = outcome.didTruncate
+            await recomputeDisplay()
+        } else {
+            Logger.library.info("All Songs loaded \(outcome.songs.count, privacy: .public) songs (truncated=\(outcome.didTruncate, privacy: .public))")
+            if let key {
+                let entry = cache.store(songs: outcome.songs, didTruncate: outcome.didTruncate, for: key)
+                await adopt(entry, key: key)
+            } else {
+                rawSongs = outcome.songs
+                rawKey = nil
+                rawGeneration = nil
+                didTruncate = outcome.didTruncate
+                await recomputeDisplay()
+            }
+        }
+        guard generation == loadGeneration else { return }
         await refreshPendingDownloadCount()
     }
 
@@ -157,20 +216,133 @@ final class SongsListViewModel {
         return BulkDownload.missing(from: rawSongs, downloadedIds: downloadedIds)
     }
 
-    /// Sorts + maps off the main actor so large libraries never hitch the UI.
+    // MARK: - Display
+
+    /// Makes `entry` the list on screen.
+    private func adopt(_ entry: SongsLibraryCache.Entry, key: SongsCacheKey) async {
+        rawSongs = entry.songs
+        rawKey = key
+        rawGeneration = entry.generation
+        didTruncate = entry.didTruncate
+        loadedCount = entry.songs.count
+        await recomputeDisplay()
+    }
+
+    private func resetList() {
+        rawSongs = []
+        rawKey = nil
+        rawGeneration = nil
+        didTruncate = false
+        loadedCount = 0
+        displaySerial += 1
+        publish(.empty)
+    }
+
+    /// Builds the display for `rawSongs` in the current sort — reusing the cache's copy when it
+    /// has one, otherwise sorting off the main actor so large libraries never hitch the UI.
     private func recomputeDisplay() async {
+        displaySerial += 1
+        let serial = displaySerial
         let raw = rawSongs
         let sort = currentSort
-        let (songs, letterIndex) = await Task.detached(priority: .userInitiated) {
-            let songs = sort.sorted(raw).map { DisplayableSong(from: $0) }
-            var letterIndex: [String: Int] = [:]
-            for (index, song) in songs.enumerated() {
-                let letter = alphabetFirstLetter(of: song.title)
-                if letterIndex[letter] == nil { letterIndex[letter] = index }
-            }
-            return (songs, letterIndex)
+        let key = rawKey
+        let generation = rawGeneration
+        if let key, let generation, let cached = cache.display(for: key, sort: sort, generation: generation) {
+            publish(cached)
+            return
+        }
+        let display = await Task.detached(priority: .userInitiated) {
+            SongsDisplay.make(from: raw, sort: sort)
         }.value
-        displaySongs = songs
-        titleLetterIndex = letterIndex
+        // A newer recompute (a sort change mid-load, say) owns the screen.
+        guard serial == displaySerial else { return }
+        if let key, let generation {
+            cache.storeDisplay(display, for: key, sort: sort, generation: generation)
+        }
+        publish(display)
+    }
+
+    /// Swaps the list in, but only when it differs: an unchanged refresh must not re-render a
+    /// huge list or discard the user's selection.
+    private func publish(_ display: SongsDisplay) {
+        guard display.songs != displaySongs else { return }
+        displaySongs = display.songs
+        titleLetterIndex = display.letterIndex
+        listRevision += 1
+    }
+
+    // MARK: - Paging
+
+    private struct FetchOutcome {
+        var songs: [Song] = []
+        var didTruncate = false
+        var failure: Error?
+        var wasCancelled = false
+    }
+
+    /// Pages the library in server order. The first page is fetched alone (so it can be shown at
+    /// once); the rest follow `pageConcurrency` at a time. Keeps the termination guards of the
+    /// old sequential loop: an empty page, a page adding no new ids (a server ignoring the
+    /// offset) and a short page each end the walk, and so does the safety cap.
+    private func fetchLibrary(generation: Int, publishFirstPage: Bool) async -> FetchOutcome {
+        var outcome = FetchOutcome()
+        var seen = Set<String>()
+        let service = libraryService
+        let pageSize = Self.pageSize
+
+        /// Adds a page; returns whether the walk should go on.
+        func ingest(_ page: [Song]) -> Bool {
+            if page.isEmpty { return false }
+            let fresh = page.filter { seen.insert($0.id).inserted }
+            if fresh.isEmpty { return false }
+            outcome.songs.append(contentsOf: fresh)
+            return page.count >= pageSize
+        }
+
+        do {
+            var keepGoing = ingest(try await service.allSongs(offset: 0, count: pageSize))
+            loadedCount = outcome.songs.count
+            if publishFirstPage && keepGoing {
+                // Sorted on its own: good enough until the rest arrives.
+                rawSongs = outcome.songs
+                rawKey = nil
+                rawGeneration = nil
+                isLoadingMore = true
+                await recomputeDisplay()
+            }
+            var nextPage = 1
+            while keepGoing && outcome.songs.count < Self.safetyCap {
+                guard generation == loadGeneration, !Task.isCancelled else {
+                    outcome.wasCancelled = true
+                    return outcome
+                }
+                let first = nextPage
+                let count = Self.pageConcurrency
+                let pages: [[Song]] = try await withThrowingTaskGroup(of: (Int, [Song]).self) { group in
+                    for slot in 0..<count {
+                        let offset = (first + slot) * pageSize
+                        group.addTask { (slot, try await service.allSongs(offset: offset, count: pageSize)) }
+                    }
+                    var ordered = [[Song]](repeating: [], count: count)
+                    for try await (slot, page) in group { ordered[slot] = page }
+                    return ordered
+                }
+                nextPage += count
+                for page in pages where keepGoing {
+                    keepGoing = ingest(page)
+                }
+                loadedCount = outcome.songs.count
+            }
+            outcome.didTruncate = outcome.songs.count >= Self.safetyCap
+        } catch is CancellationError {
+            outcome.wasCancelled = true
+        } catch {
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled {
+                outcome.wasCancelled = true
+            } else {
+                outcome.failure = error
+            }
+        }
+        return outcome
     }
 }
