@@ -13,6 +13,15 @@ struct PlaylistListView: View {
     @Environment(\.appContainer) private var container
     @State private var viewModel: PlaylistListViewModel?
     @State private var showCreateSheet = false
+    #if os(macOS)
+    @Environment(\.pushHomeDestination) private var pushHomeDestination
+    @State private var selectedPlaylistIds: Set<String> = []
+    @State private var selectionAnchor: String?
+    @State private var pendingDelete: Set<String>?
+    @FocusState private var isCollectionFocused: Bool
+    /// Which playlists have a local copy, for the multi-delete "and downloads" choice.
+    @Query private var downloadedPlaylists: [DownloadedPlaylist]
+    #endif
     /// List vs grid, mirroring the albums screen: adaptive defaults, its own saved choice.
     #if os(macOS)
     @AppStorage("cassette.playlistListGrid") private var gridLayout = true
@@ -155,12 +164,24 @@ struct PlaylistListView: View {
                 await vm.load()
                 await vm.loadBestOf()
             }
+            #if os(macOS)
+            .modifier(selectionChrome(vm))
+            #endif
         }
     }
 
     @ViewBuilder
     private func serverPlaylistRows(_ vm: PlaylistListViewModel) -> some View {
         ForEach(vm.visiblePlaylists) { playlist in
+            #if os(macOS)
+            // No NavigationLink: a click selects, a double-click opens (see PlaylistSelection).
+            OnlinePlaylistRow(
+                playlist: playlist,
+                namespace: zoomNamespace,
+                onActionCompleted: { Task { await vm.load() } }
+            )
+            .selectablePlaylistCell(id: playlist.id)
+            #else
             NavigationLink(value: HomeDestination.playlist(playlist)) {
                 OnlinePlaylistRow(
                     playlist: playlist,
@@ -168,6 +189,7 @@ struct PlaylistListView: View {
                     onActionCompleted: { Task { await vm.load() } }
                 )
             }
+            #endif
         }
     }
 
@@ -195,6 +217,14 @@ struct PlaylistListView: View {
                 }
                 Section {
                     ForEach(vm.visiblePlaylists) { playlist in
+                        #if os(macOS)
+                        PlaylistGridCell(
+                            playlist: playlist,
+                            zoomNamespace: zoomNamespace,
+                            onActionCompleted: { Task { await vm.load() } }
+                        )
+                        .selectablePlaylistCell(id: playlist.id)
+                        #else
                         NavigationLink(value: HomeDestination.playlist(playlist)) {
                             PlaylistGridCell(
                                 playlist: playlist,
@@ -203,6 +233,7 @@ struct PlaylistListView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        #endif
                     }
                 } header: {
                     // Same rule as the list: the header earns its place only when there is a
@@ -213,6 +244,14 @@ struct PlaylistListView: View {
                 }
             }
             .padding(CassetteSpacing.l)
+            #if os(macOS)
+            // A click between cells clears the selection, as in Finder.
+            .background {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { clearSelection() }
+            }
+            #endif
         }
         .refreshable {
             await vm.load()
@@ -220,6 +259,8 @@ struct PlaylistListView: View {
         }
         #if os(iOS)
         .miniPlayerBottomMargin()
+        #else
+        .modifier(selectionChrome(vm))
         #endif
     }
 
@@ -239,6 +280,105 @@ struct PlaylistListView: View {
         [GridItem(.adaptive(minimum: 110, maximum: 180), spacing: CassetteSpacing.l)]
         #endif
     }
+
+    #if os(macOS)
+    // MARK: - Selection (macOS)
+
+    private func selectionChrome(_ vm: PlaylistListViewModel) -> PlaylistSelectionChrome {
+        let ordered = vm.visiblePlaylists.map(\.id)
+        let context = PlaylistSelectionContext(
+            selected: selectedPlaylistIds,
+            click: { id in
+                isCollectionFocused = true
+                let result = PlaylistSelectionRules.click(
+                    id,
+                    modifier: NSEvent.modifierFlags.selectionModifier,
+                    selection: selectedPlaylistIds,
+                    anchor: selectionAnchor,
+                    ordered: ordered
+                )
+                selectedPlaylistIds = result.selection
+                selectionAnchor = result.anchor
+            },
+            open: { id in
+                guard let playlist = vm.visiblePlaylists.first(where: { $0.id == id }) else { return }
+                pushHomeDestination?(.playlist(playlist))
+            },
+            requestDelete: { ids in pendingDelete = ids },
+            enqueue: { ids, playNext in
+                Task { await enqueue(ids: ordered.filter(ids.contains), playNext: playNext) }
+            },
+            dragProvider: { id in
+                let ids = selectedPlaylistIds.contains(id) ? Set(selectedPlaylistIds) : [id]
+                let dragged = vm.visiblePlaylists
+                    .filter { ids.contains($0.id) }
+                    .map { PlaylistDrag.Info(id: $0.id, name: $0.name, coverArtId: $0.coverArt) }
+                return PlaylistDrag.itemProvider(for: dragged)
+            }
+        )
+        return PlaylistSelectionChrome(
+            context: context,
+            orderedIds: ordered,
+            selection: $selectedPlaylistIds,
+            pendingDelete: $pendingDelete,
+            isFocused: $isCollectionFocused,
+            hasDownloads: { ids in downloadedPlaylists.contains { ids.contains($0.playlistId) } },
+            onDelete: { ids, purge in Task { await deletePlaylists(ids, purgeDownloads: purge, vm: vm) } }
+        )
+    }
+
+    private func clearSelection() {
+        isCollectionFocused = true
+        selectedPlaylistIds = []
+        selectionAnchor = nil
+    }
+
+    /// Loads each playlist's tracks in on-screen order and queues them as one batch.
+    private func enqueue(ids: [String], playNext: Bool) async {
+        guard let container else { return }
+        var songs: [DisplayableSong] = []
+        for id in ids {
+            do {
+                let entries = try await container.libraryService.playlist(id: id).entry ?? []
+                songs += entries.map { DisplayableSong(from: $0) }
+            } catch {
+                Logger.playlist.error("[PLAYLIST] could not load id=\(id, privacy: .public) for the queue: \(error, privacy: .public)")
+            }
+        }
+        guard !songs.isEmpty else {
+            container.toastService.showError("Couldn't load these playlists. Please try again.")
+            return
+        }
+        if playNext {
+            await container.playerService.playNext(songs)
+        } else {
+            await container.playerService.addToQueue(songs)
+        }
+    }
+
+    /// One at a time, so a failure part-way leaves the rest in a known state; the list is
+    /// reloaded from the server either way.
+    private func deletePlaylists(_ ids: Set<String>, purgeDownloads: Bool, vm: PlaylistListViewModel) async {
+        guard let container else { return }
+        var failed = 0
+        for id in ids {
+            do {
+                try await container.playlistService.deletePlaylist(id: id, purgeDownloads: purgeDownloads)
+            } catch {
+                failed += 1
+                Logger.playlist.error("[PLAYLIST] delete failed id=\(id, privacy: .public): \(error, privacy: .public)")
+            }
+        }
+        selectedPlaylistIds = []
+        selectionAnchor = nil
+        await vm.load()
+        if failed == 0 {
+            container.toastService.showConfirmation(String(localized: "\(ids.count) playlists deleted"))
+        } else {
+            container.toastService.showError(String(localized: "Couldn't delete \(failed) of \(ids.count) playlists. Please try again."))
+        }
+    }
+    #endif
 
     // MARK: - Filter plumbing
 
@@ -274,6 +414,9 @@ private struct OnlinePlaylistRow: View {
     var onActionCompleted: (() -> Void)? = nil
 
     @Environment(\.appContainer) private var container
+    #if os(macOS)
+    @Environment(\.playlistSelection) private var playlistSelection
+    #endif
     @Environment(ArtworkImageCache.self) private var artworkImageCache
     @State private var coverImage: PlatformImage?
     @State private var showDeleteConfirm = false
@@ -290,37 +433,28 @@ private struct OnlinePlaylistRow: View {
     }
 
     var body: some View {
-        HStack(spacing: CassetteSpacing.m) {
-            PlaylistCoverThumbnail(playlistId: playlist.id, serverId: nil, coverArtId: playlist.coverArt ?? playlist.id, title: playlist.name, size: 56)
-                .cassetteMatchedTransitionSource(id: playlist.id, in: namespace)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(playlist.name)
-                    .font(.cassetteCellTitle)
-                    .lineLimit(1)
-                Text("\(playlist.songCount) tracks")
-                    .font(.cassetteCaption)
-                    .foregroundStyle(.secondary)
+        withSelectionMenu(
+            HStack(spacing: CassetteSpacing.m) {
+                PlaylistCoverThumbnail(playlistId: playlist.id, serverId: nil, coverArtId: playlist.coverArt ?? playlist.id, title: playlist.name, size: 56)
+                    .cassetteMatchedTransitionSource(id: playlist.id, in: namespace)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(playlist.name)
+                        .font(.cassetteCellTitle)
+                        .lineLimit(1)
+                    Text("\(playlist.songCount) tracks")
+                        .font(.cassetteCaption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, CassetteSpacing.xs)
-        .task(id: playlist.id) {
-            coverImage = await artworkImageCache.load(coverArtId: playlist.coverArt ?? playlist.id)
-        }
-        .collectionContextMenu(
-            itemType: .playlist,
-            itemId: playlist.id,
-            displayName: playlist.name,
-            displaySubtitle: "Playlist",
-            coverArtId: playlist.coverArt,
-            coverImage: coverImage,
-            onDelete: { showDeleteConfirm = true },
-            songLoader: { [container] in
-                guard let container else { return [] }
-                let detail = try await container.libraryService.playlist(id: playlist.id)
-                return (detail.entry ?? []).map { DisplayableSong(from: $0) }
+            .padding(.vertical, CassetteSpacing.xs)
+            .task(id: playlist.id) {
+                coverImage = await artworkImageCache.load(coverArtId: playlist.coverArt ?? playlist.id)
             }
         )
+        #if os(macOS)
+        .songDropTarget(playlistId: playlist.id, playlistName: playlist.name, coverArtId: playlist.coverArt)
+        #endif
         .deletePlaylistConfirmation(
             playlistName: playlist.name,
             isPresented: $showDeleteConfirm,
@@ -342,6 +476,39 @@ private struct OnlinePlaylistRow: View {
                 }
             }
         }
+    }
+
+    /// A right-click inside a multi-playlist selection acts on the whole selection (macOS);
+    /// anywhere else it is this playlist's own menu.
+    @ViewBuilder
+    private func withSelectionMenu(_ content: some View) -> some View {
+        #if os(macOS)
+        if let playlistSelection, playlistSelection.isPartOfMultiSelection(playlist.id) {
+            content.contextMenu { PlaylistSelectionMenu(context: playlistSelection) }
+        } else {
+            singlePlaylistMenu(content)
+        }
+        #else
+        singlePlaylistMenu(content)
+        #endif
+    }
+
+    private func singlePlaylistMenu(_ content: some View) -> some View {
+        content
+            .collectionContextMenu(
+                itemType: .playlist,
+                itemId: playlist.id,
+                displayName: playlist.name,
+                displaySubtitle: "Playlist",
+                coverArtId: playlist.coverArt,
+                coverImage: coverImage,
+                onDelete: { showDeleteConfirm = true },
+                songLoader: { [container] in
+                    guard let container else { return [] }
+                    let detail = try await container.libraryService.playlist(id: playlist.id)
+                    return (detail.entry ?? []).map { DisplayableSong(from: $0) }
+                }
+            )
     }
 }
 

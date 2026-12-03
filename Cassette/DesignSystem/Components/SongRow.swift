@@ -32,6 +32,7 @@ struct SongRow: View {
     @State private var coverImage: PlatformImage?
     #if os(macOS)
     @State private var isHovered = false
+    @Environment(\.selectableListSelection) private var selectableListSelection
     #endif
 
     init(song: DisplayableSong, index: Int, showCoverArt: Bool = false, showArtist: Bool = true, isFavorite: Bool = false, titleColor: Color = .primary, secondaryColor: Color = .secondary, onDownload: (() -> Void)? = nil, onRemoveDownload: (() -> Void)? = nil, isDownloading: Bool = false, onRemoveFromPlaylist: (() -> Void)? = nil, onAddToPlaylist: ((DisplayableSong) -> Void)? = nil) {
@@ -49,11 +50,10 @@ struct SongRow: View {
         self.onAddToPlaylist = onAddToPlaylist
     }
 
-    private var isOnline: Bool { container?.serverState.isOnline == true }
     private var isCurrentTrack: Bool { container?.playerState.currentTrack?.id == song.id }
     private var isPlaying: Bool { container?.playerState.playbackState == .playing }
 
-    var body: some View {
+    private var rowContent: some View {
         HStack(spacing: CassetteSpacing.s) {
             if showCoverArt {
                 CoverArtCard(id: song.coverArtId ?? song.id, size: 44)
@@ -162,93 +162,138 @@ struct SongRow: View {
         .task(id: song.id) {
             coverImage = await artworkImageCache.load(coverArtId: song.coverArtId ?? song.id)
         }
-        .contextMenu {
-            Button {
-                Task {
-                    do {
-                        try await container?.playerService.play(tracks: [song], startIndex: 0)
-                    } catch {
-                        Logger.player.error("[PLAYBACK] play failed: \(error, privacy: .public)")
-                    }
-                }
-            } label: {
-                Label("Play", systemImage: "play.fill")
-            }
+    }
 
-            Button {
-                Task { await container?.playerService.playNext(song) }
-            } label: {
-                Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
-            }
-
-            Button {
-                Task { await container?.playerService.addToQueue(song) }
-            } label: {
-                Label("Add to Queue", systemImage: "text.append")
-            }
-
-            Button {
-                startInstantMix(from: .song(id: song.id), using: container, startingWith: song)
-            } label: {
-                Label("Instant Mix", systemImage: instantMixSymbol)
-            }
-
-            Divider()
-
-            SongShareButton(song: song)
-
-            Divider()
-
-            Button {
-                onAddToPlaylist?(song)
-            } label: {
-                Label("Add to Playlist...", systemImage: "music.note.list")
-            }
-            .disabled(!isOnline)
-
-            if let action = onRemoveFromPlaylist {
-                Divider()
-                Button(role: .destructive, action: action) {
-                    Label("Remove from Playlist", systemImage: "minus.circle")
-                }
-            }
-
-            if !song.isDownloaded && !isDownloading, let action = onDownload {
-                Button(action: action) {
-                    Label("Download", systemImage: "arrow.down.circle")
-                }
-            }
-
-            if song.isDownloaded, let action = onRemoveDownload {
-                Button(role: .destructive, action: action) {
-                    Label("Remove Download", systemImage: "trash")
-                }
-            }
-
-            Divider()
-
-            Button {
-                let fav = isFavorite
-                Task {
-                    if fav {
-                        try? await container?.favoritesService.unstar(itemType: .song, itemId: song.id)
-                    } else {
-                        try? await container?.favoritesService.star(itemType: .song, itemId: song.id)
-                    }
-                }
-            } label: {
-                Label(
-                    isFavorite ? "Remove from Favorites" : "Add to Favorites",
-                    systemImage: isFavorite ? "star.slash" : "star"
-                )
-            }
-            .disabled(!isOnline)
-
-            // TODO(v1.5.x): Add "Show in Album" and "Show in Artist". Requires:
-            // (1) albumId + artistId fields on DisplayableSong, (2) NavigationPath
-            // lifted into RootViewMacOS and threaded through all section views.
-        } preview: {
-            SongContextPreview(coverImage: coverImage, song: song)
+    var body: some View {
+        #if os(macOS)
+        // Inside a selectable list the list owns the menu, so it can act on every selected row.
+        if selectableListSelection != nil {
+            rowContent
+        } else {
+            rowContentWithMenu
         }
+        #else
+        rowContentWithMenu
+        #endif
+    }
+
+    private var rowContentWithMenu: some View {
+        rowContent
+            .contextMenu {
+                SongContextMenuItems(
+                    song: song,
+                    isFavorite: isFavorite,
+                    isDownloading: isDownloading,
+                    onDownload: onDownload,
+                    onRemoveDownload: onRemoveDownload,
+                    onRemoveFromPlaylist: onRemoveFromPlaylist,
+                    onAddToPlaylist: onAddToPlaylist
+                )
+            } preview: {
+                SongContextPreview(coverImage: coverImage, song: song)
+            }
+    }
+}
+
+/// The single-song menu: a row's own context menu, and the menu a selectable list shows when
+/// one row is selected. Kept in one place so the two never drift apart.
+struct SongContextMenuItems: View {
+    let song: DisplayableSong
+    var isFavorite: Bool = false
+    var isDownloading: Bool = false
+    var onDownload: (() -> Void)? = nil
+    var onRemoveDownload: (() -> Void)? = nil
+    var onRemoveFromPlaylist: (() -> Void)? = nil
+    var onAddToPlaylist: ((DisplayableSong) -> Void)? = nil
+
+    @Environment(\.appContainer) private var container
+
+    private var isOnline: Bool { container?.serverState.isOnline == true }
+
+    var body: some View {
+        Button {
+            Task {
+                do {
+                    try await container?.playerService.play(tracks: [song], startIndex: 0)
+                } catch {
+                    Logger.player.error("[PLAYBACK] play failed: \(error, privacy: .public)")
+                }
+            }
+        } label: {
+            Label("Play", systemImage: "play.fill")
+        }
+
+        Button {
+            Task { await container?.playerService.playNext(song) }
+        } label: {
+            Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+        }
+
+        Button {
+            Task { await container?.playerService.addToQueue(song) }
+        } label: {
+            Label("Add to Queue", systemImage: "text.append")
+        }
+
+        Button {
+            startInstantMix(from: .song(id: song.id), using: container, startingWith: song)
+        } label: {
+            Label("Instant Mix", systemImage: instantMixSymbol)
+        }
+
+        Divider()
+
+        SongShareButton(song: song)
+
+        Divider()
+
+        Button {
+            onAddToPlaylist?(song)
+        } label: {
+            Label("Add to Playlist...", systemImage: "music.note.list")
+        }
+        .disabled(!isOnline)
+
+        if let action = onRemoveFromPlaylist {
+            Divider()
+            Button(role: .destructive, action: action) {
+                Label("Remove from Playlist", systemImage: "minus.circle")
+            }
+        }
+
+        if !song.isDownloaded && !isDownloading, let action = onDownload {
+            Button(action: action) {
+                Label("Download", systemImage: "arrow.down.circle")
+            }
+        }
+
+        if song.isDownloaded, let action = onRemoveDownload {
+            Button(role: .destructive, action: action) {
+                Label("Remove Download", systemImage: "trash")
+            }
+        }
+
+        Divider()
+
+        Button {
+            let fav = isFavorite
+            Task {
+                if fav {
+                    try? await container?.favoritesService.unstar(itemType: .song, itemId: song.id)
+                } else {
+                    try? await container?.favoritesService.star(itemType: .song, itemId: song.id)
+                }
+            }
+        } label: {
+            Label(
+                isFavorite ? "Remove from Favorites" : "Add to Favorites",
+                systemImage: isFavorite ? "star.slash" : "star"
+            )
+        }
+        .disabled(!isOnline)
+
+        // TODO(v1.5.x): Add "Show in Album" and "Show in Artist". Requires:
+        // (1) albumId + artistId fields on DisplayableSong, (2) NavigationPath
+        // lifted into RootViewMacOS and threaded through all section views.
     }
 }

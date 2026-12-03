@@ -209,7 +209,9 @@ struct RootViewMacOS: View {
     private var sidebarContent: some View {
         List(selection: $selection) {
             Section {
+                // Dropping a playlist dragged from the Playlists screen here pins it.
                 sidebarRow(.home)
+                    .playlistPinDropTarget()
                 sidebarRow(.radio)
                 sidebarRow(.freshReleases)
                 sidebarRow(.wrapped)
@@ -278,6 +280,7 @@ struct RootViewMacOS: View {
                 )
             }
         }
+        .modifier(PinnedPlaylistDropTarget(item: item))
         .contextMenu {
             Button {
                 selection = .pinned(item.id)
@@ -335,6 +338,7 @@ struct RootViewMacOS: View {
                     detailView(for: selection ?? .section(.home))
                 }
             }
+            .environment(\.pushHomeDestination, PushHomeDestinationAction { navigationPath.append($0) })
             .navigationDestination(for: HomeDestination.self) { destination in
                 switch destination {
                 case .album(let album):
@@ -414,6 +418,21 @@ struct RootViewMacOS: View {
             }
         } else {
             ContentUnavailableView("Item not found", systemImage: "pin.slash")
+        }
+    }
+}
+
+// MARK: - Dropping songs on a pinned playlist
+
+/// Songs dragged from a track list onto a pinned playlist in the sidebar get added to it.
+private struct PinnedPlaylistDropTarget: ViewModifier {
+    let item: PinnedItem
+
+    func body(content: Content) -> some View {
+        if item.itemType == PinnedItemType.playlist.rawValue {
+            content.songDropTarget(playlistId: item.itemId, playlistName: item.displayName, coverArtId: item.coverArtId)
+        } else {
+            content
         }
     }
 }

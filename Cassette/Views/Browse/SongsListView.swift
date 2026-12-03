@@ -17,6 +17,8 @@ struct SongsListView: View {
     /// Persisted sort — Title by default, plus Artist / Recently Added / Release Date.
     @AppStorage("cassette.songSort") private var songSort: SongSort = .title
     @State private var showDownloadWarning = false
+    /// Selected rows, as positions in `displaySongs` (macOS only; iOS lists are not selectable).
+    @State private var selectedRows: Set<Int> = []
     /// Count quoted by the warning — captured at tap time so the dialog can't show a stale number.
     @State private var downloadWarningCount = 0
 
@@ -99,7 +101,7 @@ struct SongsListView: View {
     private func songList(_ vm: SongsListViewModel) -> some View {
         let songs = vm.displaySongs
         return ScrollViewReader { proxy in
-            List {
+            SelectableSongsList(selection: $selectedRows) {
                 if vm.didTruncate {
                     Text("Showing the first \(songs.count.formatted()) songs.")
                         .font(.cassetteCaption)
@@ -122,6 +124,15 @@ struct SongsListView: View {
                 }
             }
             .listStyle(.plain)
+            #if os(macOS)
+            .songListSelection(
+                songs: songs,
+                selection: $selectedRows,
+                onPlay: { play(songs, at: $0) },
+                onDownload: { id in Task { await vm.downloadSong(id: id) } },
+                onRemoveDownload: { id in Task { await vm.removeDownload(id: id) } }
+            )
+            #endif
             .miniPlayerBottomMargin()
             .refreshable { await vm.load(sort: songSort) }
             .bulkDownloadConfirmation(trackCount: downloadWarningCount, isPresented: $showDownloadWarning) {
@@ -323,8 +334,7 @@ private struct SongsListRows: View {
                 onRemoveDownload: liveDownloaded ? { onRemoveDownload(song.id) } : nil,
                 isDownloading: isDownloading
             )
-            .contentShape(Rectangle())
-            .onTapGesture { onTap(index) }
+            .selectableSongRowTaggedByForEach(index: index, song: song) { onTap(index) }
             .songSwipeActions(
                 song: song.withDownloaded(liveDownloaded),
                 onDownload: (liveDownloaded || isDownloading) ? nil : { onDownload(song.id) }

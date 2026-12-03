@@ -21,6 +21,8 @@ struct ArtistBestOfView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var viewModel: ArtistBestOfViewModel?
     @State private var dominantColor: Color = .clear
+    /// Selected rows, as positions in `songs` (macOS only; iOS lists are not selectable).
+    @State private var selectedRows: Set<Int> = []
     /// Live star state so unstarring a track from its context menu drops it out of the list at once.
     @Query(filter: #Predicate<FavoriteRecord> { $0.itemType == "song" })
     private var songFavorites: [FavoriteRecord]
@@ -102,7 +104,7 @@ struct ArtistBestOfView: View {
     }
 
     private var trackList: some View {
-        List {
+        SelectableSongsList(selection: $selectedRows) {
             ImmersiveCoverHero(
                 coverArtId: effectiveCoverArtId,
                 coverImage: nil,
@@ -130,6 +132,15 @@ struct ArtistBestOfView: View {
             }
         }
         .listStyle(.plain)
+        #if os(macOS)
+        .songListSelection(
+            songs: songs,
+            selection: $selectedRows,
+            onPlay: { index in play(from: index) },
+            onDownload: { id in Task { await viewModel?.download(songIds: [id]) } },
+            onRemoveDownload: { id in Task { await viewModel?.removeDownload(songId: id) } }
+        )
+        #endif
         .ignoresSafeArea(.container, edges: .top)
         .cassetteHideTopScrollEdgeEffect()
         .miniPlayerBottomMargin()

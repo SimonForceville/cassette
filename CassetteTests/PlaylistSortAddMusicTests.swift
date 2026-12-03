@@ -89,7 +89,8 @@ private final class PSPlaylistStub: PlaylistServiceProtocol {
     func renamePlaylist(id: String, newName: String) async throws {}
     func updateDescription(id: String, description: String) async throws {}
     func addTracks(playlistId: String, songs: [Song]) async throws {}
-    func removeTracks(playlistId: String, indices: [Int]) async throws {}
+    private(set) var removedIndices: [[Int]] = []
+    func removeTracks(playlistId: String, indices: [Int]) async throws { removedIndices.append(indices) }
     func reorderTracks(playlistId: String, orderedSongIds: [String]) async throws {}
     func deletePlaylist(id: String, purgeDownloads: Bool) async throws {}
 }
@@ -111,7 +112,8 @@ struct PlaylistSortAddMusicTests {
     /// A unique playlist id per test. The sort is persisted per playlist in UserDefaults, so
     /// sharing one id would make these race each other when the suite runs in parallel.
     private func makeLoadedVM(
-        playlistId: String = "playlist-\(UUID().uuidString)"
+        playlistId: String = "playlist-\(UUID().uuidString)",
+        playlistService: PSPlaylistStub? = nil
     ) async -> (vm: PlaylistDetailViewModel, cleanUp: () -> Void) {
         let state = ServerState()
         state.isOnline = true
@@ -130,7 +132,7 @@ struct PlaylistSortAddMusicTests {
             playlistId: playlistId,
             libraryService: library,
             downloadService: PSDownloadStub(),
-            playlistService: PSPlaylistStub(),
+            playlistService: playlistService ?? PSPlaylistStub(),
             toastService: ToastService(),
             serverState: state
         )
@@ -179,5 +181,34 @@ struct PlaylistSortAddMusicTests {
         let (vm, cleanUp) = await makeLoadedVM()
         defer { cleanUp() }
         #expect(vm.playlistOrderedIds + ["s4"] == vm.songs.map(\.id) + ["s4"])
+    }
+
+    // MARK: Removing a multi-row selection
+
+    @Test("removing several unsorted rows sends their positions in one call")
+    func removeSelectionUnsorted() async {
+        let stub = PSPlaylistStub()
+        let (vm, cleanUp) = await makeLoadedVM(playlistService: stub)
+        defer { cleanUp() }
+        await vm.removeTracks(atDisplayed: [0, 2])
+
+        #expect(stub.removedIndices == [[0, 2]], "one server call, both positions")
+        #expect(vm.songs.map(\.id) == ["s1"])
+    }
+
+    @Test("removing several rows of a sorted playlist sends playlist positions, not displayed ones")
+    func removeSelectionSorted() async {
+        let stub = PSPlaylistStub()
+        let (vm, cleanUp) = await makeLoadedVM(playlistService: stub)
+        defer { cleanUp() }
+        vm.sort = .title
+        #expect(vm.songs.map(\.id) == ["s1", "s2", "s3"], "precondition: a sort really is active")
+
+        // Displayed rows 0 and 2 are s1 and s3, which sit at playlist positions 1 and 0.
+        await vm.removeTracks(atDisplayed: [0, 2])
+
+        #expect(stub.removedIndices == [[0, 1]])
+        #expect(vm.songs.map(\.id) == ["s2"])
+        #expect(vm.playlistOrderedIds == ["s2"])
     }
 }

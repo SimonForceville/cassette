@@ -74,6 +74,11 @@ struct CassetteCommands: Commands {
             .keyboardShortcut("e", modifiers: .command)
         }
 
+        // ⌘⌫ removes the selected songs from the playlist on screen, as in Finder.
+        CommandGroup(after: .pasteboard) {
+            SelectionDeleteMenuButton()
+        }
+
         CommandGroup(after: .toolbar) {
             Button("Search") {
                 NotificationCenter.default.post(name: .cassetteFocusSearch, object: nil)

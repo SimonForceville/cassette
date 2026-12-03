@@ -18,6 +18,9 @@ struct PlaylistGridCell: View {
     var onActionCompleted: (() -> Void)? = nil
 
     @Environment(\.appContainer) private var container
+    #if os(macOS)
+    @Environment(\.playlistSelection) private var playlistSelection
+    #endif
     @Environment(ArtworkImageCache.self) private var artworkImageCache
     @State private var coverImage: PlatformImage?
     @State private var showDeleteConfirm = false
@@ -33,47 +36,38 @@ struct PlaylistGridCell: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: CassetteSpacing.s) {
-            GeometryReader { geo in
-                PlaylistCoverThumbnail(
-                    playlistId: playlist.id,
-                    serverId: nil,
-                    coverArtId: playlist.coverArt ?? playlist.id,
-                    title: playlist.name,
-                    size: geo.size.width
-                )
+        withSelectionMenu(
+            VStack(alignment: .leading, spacing: CassetteSpacing.s) {
+                GeometryReader { geo in
+                    PlaylistCoverThumbnail(
+                        playlistId: playlist.id,
+                        serverId: nil,
+                        coverArtId: playlist.coverArt ?? playlist.id,
+                        title: playlist.name,
+                        size: geo.size.width
+                    )
+                }
+                .aspectRatio(1, contentMode: .fit)
+                .cassetteMatchedTransitionSource(id: playlist.id, in: zoomNamespace)
+
+                Text(playlist.name)
+                    .font(.cassetteCellTitle)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Text("\(playlist.songCount) tracks")
+                    .font(.cassetteCaption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            .aspectRatio(1, contentMode: .fit)
-            .cassetteMatchedTransitionSource(id: playlist.id, in: zoomNamespace)
-
-            Text(playlist.name)
-                .font(.cassetteCellTitle)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            Text("\(playlist.songCount) tracks")
-                .font(.cassetteCaption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: playlist.id) {
-            coverImage = await artworkImageCache.load(coverArtId: playlist.coverArt ?? playlist.id)
-        }
-        .collectionContextMenu(
-            itemType: .playlist,
-            itemId: playlist.id,
-            displayName: playlist.name,
-            displaySubtitle: "Playlist",
-            coverArtId: playlist.coverArt,
-            coverImage: coverImage,
-            onDelete: { showDeleteConfirm = true },
-            songLoader: { [container] in
-                guard let container else { return [] }
-                let detail = try await container.libraryService.playlist(id: playlist.id)
-                return (detail.entry ?? []).map { DisplayableSong(from: $0) }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .task(id: playlist.id) {
+                coverImage = await artworkImageCache.load(coverArtId: playlist.coverArt ?? playlist.id)
             }
         )
+        #if os(macOS)
+        .songDropTarget(playlistId: playlist.id, playlistName: playlist.name, coverArtId: playlist.coverArt)
+        #endif
         .deletePlaylistConfirmation(
             playlistName: playlist.name,
             isPresented: $showDeleteConfirm,
@@ -91,5 +85,38 @@ struct PlaylistGridCell: View {
                 }
             }
         }
+    }
+
+    /// A right-click inside a multi-playlist selection acts on the whole selection (macOS);
+    /// anywhere else it is this playlist's own menu.
+    @ViewBuilder
+    private func withSelectionMenu(_ content: some View) -> some View {
+        #if os(macOS)
+        if let playlistSelection, playlistSelection.isPartOfMultiSelection(playlist.id) {
+            content.contextMenu { PlaylistSelectionMenu(context: playlistSelection) }
+        } else {
+            singlePlaylistMenu(content)
+        }
+        #else
+        singlePlaylistMenu(content)
+        #endif
+    }
+
+    private func singlePlaylistMenu(_ content: some View) -> some View {
+        content
+            .collectionContextMenu(
+                itemType: .playlist,
+                itemId: playlist.id,
+                displayName: playlist.name,
+                displaySubtitle: "Playlist",
+                coverArtId: playlist.coverArt,
+                coverImage: coverImage,
+                onDelete: { showDeleteConfirm = true },
+                songLoader: { [container] in
+                    guard let container else { return [] }
+                    let detail = try await container.libraryService.playlist(id: playlist.id)
+                    return (detail.entry ?? []).map { DisplayableSong(from: $0) }
+                }
+            )
     }
 }
