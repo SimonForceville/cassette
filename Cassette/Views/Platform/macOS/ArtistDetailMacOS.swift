@@ -25,7 +25,22 @@ struct ArtistDetailMacOS: View {
 
     @Environment(\.appContainer) private var container
     @Environment(\.dismiss) private var dismiss
-    @State private var vm: ArtistDetailViewModel?
+    /// Built while the first `body` runs, not in `.task`, so a revisit draws its cached content in the first frame.
+    @State private var vmHolder = ViewModelHolder<ArtistDetailViewModel>()
+    private var vm: ArtistDetailViewModel? {
+        vmHolder.resolve {
+            guard let c = container else { return nil }
+            return ArtistDetailViewModel(
+                artistId: artistId,
+                artistName: artistName,
+                libraryService: c.libraryService,
+                downloadService: c.downloadService,
+                recommendationService: c.recommendationService,
+                imageResolver: c.externalArtistImageResolver,
+                serverState: c.serverState
+            )
+        }
+    }
     @State private var selectedOutOfLibraryArtist: SimilarArtistRecommendation?
     @State private var isGeneratingMix = false
     /// Observed rather than asked of PinService, so the toolbar pin flips the moment the
@@ -51,21 +66,8 @@ struct ArtistDetailMacOS: View {
         .toolbar { artistToolbar }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .task {
-            guard let c = container else { return }
-            if vm == nil {
-                vm = ArtistDetailViewModel(
-                    artistId: artistId,
-                    artistName: artistName,
-                    libraryService: c.libraryService,
-                    downloadService: c.downloadService,
-                    recommendationService: c.recommendationService,
-                    imageResolver: c.externalArtistImageResolver,
-                    serverState: c.serverState
-                )
-            }
-            await vm?.load()
-            await vm?.loadSimilarArtists()
-            await vm?.loadArtistInfo()
+            guard container != nil else { return }
+            await vm?.loadAll(includeTopAndLikedSongs: false)
         }
         .sheet(item: $selectedOutOfLibraryArtist) { rec in
             OutOfLibraryArtistSheet(

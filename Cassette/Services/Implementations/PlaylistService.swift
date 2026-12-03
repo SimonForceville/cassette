@@ -16,9 +16,17 @@ actor PlaylistService: PlaylistServiceProtocol {
     private var cachedServerId: UUID?
 
     private var listCache: [Playlist]?
-    private var detailCache: [String: PlaylistWithSongs] = [:]
+    /// Playlist pages live in the cache shared with `LibraryService`, so the page a user opens, the
+    /// "add to playlist" sheet and every edit made here read and write one copy, not three.
+    private let pages: PageCache
 
-    init(serverService: any ServerServiceProtocol, modelContainer: ModelContainer, downloadService: DownloadService) {
+    init(
+        serverService: any ServerServiceProtocol,
+        modelContainer: ModelContainer,
+        downloadService: DownloadService,
+        pages: PageCache = PageCache()
+    ) {
+        self.pages = pages
         self.serverService = serverService
         self.modelContainer = modelContainer
         self.downloadService = downloadService
@@ -26,8 +34,26 @@ actor PlaylistService: PlaylistServiceProtocol {
 
     // MARK: - Client
 
+    private func activeServerId() async -> UUID? {
+        await MainActor.run { serverService.state.activeServer?.id }
+    }
+
+    /// The copy of this playlist that can be edited and answered from: written this session, for the
+    /// active server. A snapshot read back from disk is for drawing only.
+    private func detail(_ id: String, server: UUID?) -> PlaylistWithSongs? {
+        server.flatMap { pages.freshPlaylist(id: id, server: $0) }
+    }
+
+    /// Replaces the cached copy after a local edit, or drops it (nil) when it is stale or gone.
+    private func setDetail(_ playlist: PlaylistWithSongs?, id: String, server: UUID?) {
+        guard let server else { return }
+        pages.setPlaylist(playlist, id: id, server: server)
+    }
+
     private func client() async throws -> SwiftSonicClient {
-        let activeId = await MainActor.run { serverService.state.activeServer?.id }
+        let activeId = await activeServerId()
+        // The list cache was never keyed by server; another server must not see this one's playlists.
+        if cachedServerId != activeId { listCache = nil }
         if let cached = cachedClient, cachedServerId == activeId, activeId != nil {
             return cached
         }
@@ -47,9 +73,14 @@ actor PlaylistService: PlaylistServiceProtocol {
     }
 
     func getPlaylist(id: String) async throws -> PlaylistWithSongs {
-        if let cached = detailCache[id] { return cached }
-        let playlist = try await client().getPlaylist(id: id)
-        detailCache[id] = playlist
+        let server = await activeServerId()
+        if let cached = detail(id, server: server) { return cached }
+        let c = try await client()
+        let token = pages.beginFetch()
+        let playlist = try await c.getPlaylist(id: id)
+        if let server, !(playlist.entry ?? []).isEmpty {
+            pages.storePlaylist(playlist, server: server, token: token)
+        }
         return playlist
     }
 
@@ -62,16 +93,17 @@ actor PlaylistService: PlaylistServiceProtocol {
             try await client().updatePlaylist(id: result.id, comment: desc)
         }
         listCache = nil
-        detailCache[result.id] = result
+        setDetail(result, id: result.id, server: await activeServerId())
         Logger.playlist.info("Created playlist '\(name, privacy: .private)' id=\(result.id, privacy: .public)")
         return result
     }
 
     func deletePlaylist(id: String, purgeDownloads: Bool) async throws {
+        let server = await activeServerId()
         let previousList = listCache
-        let previousDetail = detailCache[id]
+        let previousDetail = detail(id, server: server)
         listCache?.removeAll { $0.id == id }
-        detailCache[id] = nil
+        setDetail(nil, id: id, server: server)
         do {
             try await client().deletePlaylist(id: id)
             Logger.playlist.info("Deleted playlist id=\(id, privacy: .public) purgeDownloads=\(purgeDownloads, privacy: .public)")
@@ -82,7 +114,7 @@ actor PlaylistService: PlaylistServiceProtocol {
             // optimistic cache removal back and rethrow so the caller surfaces it (local state stays untouched).
             guard Self.isNotFound(error) else {
                 listCache = previousList
-                detailCache[id] = previousDetail
+                setDetail(previousDetail, id: id, server: server)
                 throw error
             }
             Logger.playlist.info("Playlist id=\(id, privacy: .public) already absent server-side — delete is a no-op")
@@ -116,34 +148,32 @@ actor PlaylistService: PlaylistServiceProtocol {
     // MARK: - Metadata updates
 
     func renamePlaylist(id: String, newName: String) async throws {
+        let server = await activeServerId()
         let previousList = listCache
-        let previousDetail = detailCache[id]
+        let previousDetail = detail(id, server: server)
         if let idx = listCache?.firstIndex(where: { $0.id == id }), let p = listCache?[idx] {
             listCache?[idx] = copying(p, name: newName)
         }
-        if let p = detailCache[id] {
-            detailCache[id] = copying(p, name: newName)
-        }
+        setDetail(previousDetail.map { copying($0, name: newName) }, id: id, server: server)
         do {
             try await client().updatePlaylist(id: id, name: newName)
             Logger.playlist.info("Renamed playlist id=\(id, privacy: .public) to '\(newName, privacy: .private)'")
         } catch {
             listCache = previousList
-            detailCache[id] = previousDetail
+            setDetail(previousDetail, id: id, server: server)
             throw error
         }
     }
 
     func updateDescription(id: String, description: String) async throws {
-        let previousDetail = detailCache[id]
-        if let p = detailCache[id] {
-            detailCache[id] = copying(p, comment: description)
-        }
+        let server = await activeServerId()
+        let previousDetail = detail(id, server: server)
+        setDetail(previousDetail.map { copying($0, comment: description) }, id: id, server: server)
         do {
             try await client().updatePlaylist(id: id, comment: description)
             Logger.playlist.info("Updated description for playlist id=\(id, privacy: .public)")
         } catch {
-            detailCache[id] = previousDetail
+            setDetail(previousDetail, id: id, server: server)
             throw error
         }
     }
@@ -151,16 +181,17 @@ actor PlaylistService: PlaylistServiceProtocol {
     // MARK: - Track mutations
 
     func addTracks(playlistId: String, songs: [Song]) async throws {
-        let previousDetail = detailCache[playlistId]
+        let server = await activeServerId()
+        let previousDetail = detail(playlistId, server: server)
         let previousList = listCache
         let addedDuration = songs.reduce(0) { $0 + ($1.duration ?? 0) }
-        if let p = detailCache[playlistId] {
-            detailCache[playlistId] = copying(p,
+        setDetail(previousDetail.map {
+            copying($0,
                 songCountDelta: songs.count,
                 durationDelta: addedDuration,
-                entry: (p.entry ?? []) + songs
+                entry: ($0.entry ?? []) + songs
             )
-        }
+        }, id: playlistId, server: server)
         if let idx = listCache?.firstIndex(where: { $0.id == playlistId }), let p = listCache?[idx] {
             listCache?[idx] = copying(p, songCountDelta: songs.count, durationDelta: addedDuration)
         }
@@ -169,65 +200,79 @@ actor PlaylistService: PlaylistServiceProtocol {
             Logger.playlist.info("Added \(songs.count, privacy: .public) track(s) to playlist id=\(playlistId, privacy: .public)")
             await syncDownloadedPlaylistAfterAdd(playlistId: playlistId, addedSongs: songs)
         } catch {
-            detailCache[playlistId] = previousDetail
+            setDetail(previousDetail, id: playlistId, server: server)
             listCache = previousList
             throw error
         }
     }
 
     func removeTracks(playlistId: String, indices: [Int]) async throws {
-        let previousDetail = detailCache[playlistId]
+        let server = await activeServerId()
+        let previousDetail = detail(playlistId, server: server)
         let previousList = listCache
         let indexSet = Set(indices)
         let removedSongIds: [String] = {
-            guard let entry = detailCache[playlistId]?.entry else { return [] }
+            guard let entry = previousDetail?.entry else { return [] }
             return indices.compactMap { idx in idx < entry.count ? entry[idx].id : nil }
         }()
-        if let p = detailCache[playlistId], let entry = p.entry {
+        if let p = previousDetail, let entry = p.entry {
             let removedDuration = indexSet.reduce(0) { sum, idx in
                 sum + (idx < entry.count ? entry[idx].duration ?? 0 : 0)
             }
             let newEntry = entry.enumerated().filter { !indexSet.contains($0.offset) }.map(\.element)
-            detailCache[playlistId] = copying(p,
+            setDetail(copying(p,
                 songCountDelta: -indexSet.count,
                 durationDelta: -removedDuration,
                 entry: newEntry
-            )
+            ), id: playlistId, server: server)
             if let idx = listCache?.firstIndex(where: { $0.id == playlistId }), let lp = listCache?[idx] {
                 listCache?[idx] = copying(lp, songCountDelta: -indexSet.count, durationDelta: -removedDuration)
             }
+        } else {
+            // Nothing editable cached (or only an old snapshot): drop it so it cannot show the removed rows.
+            setDetail(nil, id: playlistId, server: server)
         }
         do {
             try await client().updatePlaylist(id: playlistId, songIndexesToRemove: indices)
             Logger.playlist.info("Removed \(indices.count, privacy: .public) track(s) from playlist id=\(playlistId, privacy: .public)")
             await syncDownloadedPlaylistAfterRemove(playlistId: playlistId, removedSongIds: removedSongIds)
         } catch {
-            detailCache[playlistId] = previousDetail
+            setDetail(previousDetail, id: playlistId, server: server)
             listCache = previousList
             throw error
         }
     }
 
     func reorderTracks(playlistId: String, orderedSongIds: [String]) async throws {
-        let previousDetail = detailCache[playlistId]
-        if let p = detailCache[playlistId], let entry = p.entry {
+        let server = await activeServerId()
+        let previousDetail = detail(playlistId, server: server)
+        if let p = previousDetail, let entry = p.entry {
             let songById = Dictionary(entry.map { ($0.id, $0) }, uniquingKeysWith: { f, _ in f })
             let reordered = orderedSongIds.compactMap { songById[$0] }
-            detailCache[playlistId] = copying(p, entry: reordered)
+            // Add Music writes the whole list through here, with songs the cache has never seen. A
+            // partial copy would show a playlist missing the new tracks, so drop it and let the next read fetch.
+            setDetail(
+                reordered.count == orderedSongIds.count ? copying(p, entry: reordered) : nil,
+                id: playlistId, server: server
+            )
+        } else {
+            // Nothing editable cached (or only an old snapshot): drop it rather than leave the old order.
+            setDetail(nil, id: playlistId, server: server)
         }
         do {
             try await client().createPlaylist(playlistId: playlistId, songIds: orderedSongIds)
             Logger.playlist.info("Reordered tracks in playlist id=\(playlistId, privacy: .public)")
         } catch {
-            detailCache[playlistId] = previousDetail
+            setDetail(previousDetail, id: playlistId, server: server)
             throw error
         }
     }
 
     func removeAppendedTracks(playlistId: String, songIds: [String]) async throws -> Bool {
         // Fresh, never the cache: the whole point is to notice an edit made since the add.
+        let server = await activeServerId()
         let fresh = try await client().getPlaylist(id: playlistId)
-        detailCache[playlistId] = fresh
+        setDetail(fresh, id: playlistId, server: server)
         let entry = fresh.entry ?? []
         guard !songIds.isEmpty,
               entry.count >= songIds.count,
@@ -243,7 +288,7 @@ actor PlaylistService: PlaylistServiceProtocol {
         try await client().createPlaylist(playlistId: playlistId, songIds: orderedSongIds)
         Logger.playlist.info("Restored \(orderedSongIds.count, privacy: .public) track(s) in playlist id=\(playlistId, privacy: .public)")
         // Counts and durations changed, and the cached entries no longer match: the next read goes to the server.
-        detailCache[playlistId] = nil
+        setDetail(nil, id: playlistId, server: await activeServerId())
         listCache = nil
         await syncDownloadedPlaylistAfterRestore(playlistId: playlistId, orderedSongIds: orderedSongIds, restoredSongs: restoredSongs)
     }

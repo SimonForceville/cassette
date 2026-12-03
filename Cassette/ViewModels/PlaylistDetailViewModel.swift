@@ -87,6 +87,37 @@ final class PlaylistDetailViewModel {
         self.toastService = toastService
         self.serverState = serverState
         self.sort = Self.restore(playlistId: playlistId)
+        seedFromCache()
+        // Nothing to draw yet: show the loading state from the first frame, as the view did while its model did not exist.
+        isLoading = playlistOrder.isEmpty
+    }
+
+    /// Draws the last server answer before the first frame, so a revisit opens with its rows already
+    /// there; `load()` then revalidates. Download flags are not cached: they are read live by the
+    /// rows, and `load()` fixes the model's copy right after (local read, no network).
+    private func seedFromCache() {
+        guard serverState.isOnline,
+              let serverId = serverState.activeServer?.id,
+              let cached = libraryService.cachedPlaylist(id: playlistId, serverId: serverId),
+              !(cached.entry ?? []).isEmpty else { return }
+        apply(cached, downloadedIds: [])
+    }
+
+    private func apply(_ playlist: PlaylistWithSongs, downloadedIds: Set<String>) {
+        playlistDetail = playlist
+        name = playlist.name
+        owner = playlist.owner
+        coverArtId = playlist.coverArt
+        let entries = playlist.entry ?? []
+        metadataById = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let fresh = entries.map { DisplayableSong(from: $0, isDownloaded: downloadedIds.contains($0.id)) }
+        // Revalidating returns the same playlist most of the time: leave the list alone then, so
+        // nothing re-renders and nothing moves under the user's pointer.
+        if fresh != playlistOrder {
+            playlistOrder = fresh
+            applySort()
+        }
+        isOffline = false
     }
 
     // MARK: - Sort persistence
@@ -136,24 +167,34 @@ final class PlaylistDetailViewModel {
     }
 
     private func loadFromAPI(hasLocalCopy: Bool) async {
+        // The request goes out first and the local reads happen while it is in flight: they used to
+        // queue behind it, adding a round of disk and actor hops to every open.
+        let library = libraryService
+        let id = playlistId
+        let fetch = Task { try await library.playlist(id: id) }
+        let serverId = serverState.activeServer?.id
+        var downloadedIds = Set<String>()
+        if let serverId { downloadedIds = await downloadService.downloadedSongIds(serverId: serverId) }
+        // A cached copy is already on screen with every row marked not downloaded; fix that now,
+        // not when the server answers.
+        if !playlistOrder.isEmpty, !hasLocalCopy, !downloadedIds.isEmpty {
+            playlistOrder = playlistOrder.map { $0.withDownloaded(downloadedIds.contains($0.id)) }
+            applySort()
+        }
         do {
-            let apiPlaylist = try await libraryService.playlist(id: playlistId)
+            let apiPlaylist = try await withTaskCancellationHandler {
+                try await fetch.value
+            } onCancel: {
+                fetch.cancel()
+            }
             // Empty-success guard: behind a captive proxy / Cloudflare-WARP edge the server
             // is reachable but answers 200 with no entries. That never throws, so the catch
             // below can't help — treat an empty result exactly like a failure and prefer the
             // downloaded copy before clobbering the UI with an "Empty Playlist" state.
             if (apiPlaylist.entry ?? []).isEmpty, await keepLocalCopy(alreadyLoaded: hasLocalCopy) { return }
             playlistDetail = apiPlaylist
-            guard let serverId = serverState.activeServer?.id else { return }
-            let downloadedIds = await downloadService.downloadedSongIds(serverId: serverId)
-            name = apiPlaylist.name
-            owner = apiPlaylist.owner
-            coverArtId = apiPlaylist.coverArt
-            let entries = apiPlaylist.entry ?? []
-            metadataById = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            playlistOrder = entries.map { DisplayableSong(from: $0, isDownloaded: downloadedIds.contains($0.id)) }
-            applySort()
-            isOffline = false
+            guard let serverId else { return }
+            apply(apiPlaylist, downloadedIds: downloadedIds)
             // Self-heal: if this playlist was downloaded before songIds existed (or with an
             // empty list), repair it now from the authoritative order so it reads offline next time.
             await downloadService.backfillPlaylistSongIds(

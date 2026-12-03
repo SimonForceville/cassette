@@ -12,7 +12,22 @@ struct ArtistDetailView: View {
 
     @Environment(\.appContainer) private var container
     @Environment(ArtworkImageCache.self) private var artworkImageCache
-    @State private var viewModel: ArtistDetailViewModel?
+    /// Built while the first `body` runs, not in `.task`, so a revisit draws its cached content in the first frame.
+    @State private var viewModelHolder = ViewModelHolder<ArtistDetailViewModel>()
+    private var viewModel: ArtistDetailViewModel? {
+        viewModelHolder.resolve {
+            guard let c = container else { return nil }
+            return ArtistDetailViewModel(
+                artistId: artist.id,
+                artistName: artist.name,
+                libraryService: c.libraryService,
+                downloadService: c.downloadService,
+                recommendationService: c.recommendationService,
+                imageResolver: c.externalArtistImageResolver,
+                serverState: c.serverState
+            )
+        }
+    }
     @State private var selectedOutOfLibraryArtist: SimilarArtistRecommendation?
     @Query private var artistFavoriteMatches: [FavoriteRecord]
     /// Every starred song (ids only). Filtering the fetched liked list through this makes the section
@@ -182,23 +197,8 @@ struct ArtistDetailView: View {
         // Keyed on connectivity so going offline (or coming back) re-resolves the artist against the
         // right source, as the album and playlist screens already do.
         .task(id: container?.serverState.isOnline) {
-            guard let c = container else { return }
-            if viewModel == nil {
-                viewModel = ArtistDetailViewModel(
-                    artistId: artist.id,
-                    artistName: artist.name,
-                    libraryService: c.libraryService,
-                    downloadService: c.downloadService,
-                    recommendationService: c.recommendationService,
-                    imageResolver: c.externalArtistImageResolver,
-                    serverState: c.serverState
-                )
-            }
-            await viewModel?.load()
-            await viewModel?.loadTopSongs()
-            await viewModel?.loadLikedSongs()
-            await viewModel?.loadSimilarArtists()
-            await viewModel?.loadArtistInfo()
+            guard container != nil else { return }
+            await viewModel?.loadAll(includeTopAndLikedSongs: true)
         }
         .cassetteFullScreenCover(isPresented: $isCoverExpanded) {
             ExpandedCoverOverlay(

@@ -36,6 +36,19 @@ protocol LibraryServiceProtocol: AnyObject, Sendable {
     func artist(id: String) async throws -> ArtistID3
     func album(id: String) async throws -> AlbumID3
 
+    // MARK: - Page cache (stale-while-revalidate)
+
+    /// What the server last said about this page, answered synchronously so a view model can draw it
+    /// in `init`, before its first frame. `nil` when nothing is known. It may be stale: callers show it
+    /// and then call `album(id:)` / `artist(id:)` / `playlist(id:)`, which always go to the server and
+    /// refresh the cache.
+    nonisolated func cachedAlbum(id: String, serverId: UUID) -> AlbumID3?
+    nonisolated func cachedArtist(id: String, serverId: UUID) -> ArtistID3?
+    nonisolated func cachedPlaylist(id: String, serverId: UUID) -> PlaylistWithSongs?
+    nonisolated func cachedArtistInfo(forArtistID artistID: String, serverId: UUID) -> ArtistInfo?
+    /// The last `getStarred2` answer, dropped as soon as a star or unstar goes out.
+    nonisolated func cachedStarred2(serverId: UUID) -> Starred2?
+
     /// Fetches every track from every album of the given artist.
     /// Albums are ordered most-recent first (by year); albums without a year come last (alphabetical).
     /// Uses a TaskGroup bounded to 5 concurrent album fetches — safe for home-server instances.
@@ -147,6 +160,13 @@ protocol LibraryServiceProtocol: AnyObject, Sendable {
 }
 
 extension LibraryServiceProtocol {
+    /// Defaults: no cache, so stubs and alternative conformers behave exactly as before.
+    nonisolated func cachedAlbum(id: String, serverId: UUID) -> AlbumID3? { nil }
+    nonisolated func cachedArtist(id: String, serverId: UUID) -> ArtistID3? { nil }
+    nonisolated func cachedPlaylist(id: String, serverId: UUID) -> PlaylistWithSongs? { nil }
+    nonisolated func cachedArtistInfo(forArtistID artistID: String, serverId: UUID) -> ArtistInfo? { nil }
+    nonisolated func cachedStarred2(serverId: UUID) -> Starred2? { nil }
+
     /// Default: no libraries to choose between, which is what an offline or stub conformer should
     /// report. Keeps the existing lightweight conformers source-compatible.
     func musicFolders() async throws -> [MusicFolder] { [] }

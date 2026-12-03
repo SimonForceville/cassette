@@ -27,7 +27,21 @@ struct PlaylistDetailMacOS: View {
     @Environment(\.appContainer) private var container
     @Environment(DominantColorExtractor.self) private var colorExtractor
     @Environment(\.dismiss) private var dismiss
-    @State private var vm: PlaylistDetailViewModel?
+    /// Built while the first `body` runs, not in `.task`, so a revisit draws its cached content in the first frame.
+    @State private var vmHolder = ViewModelHolder<PlaylistDetailViewModel>()
+    private var vm: PlaylistDetailViewModel? {
+        vmHolder.resolve {
+            guard let c = container else { return nil }
+            return PlaylistDetailViewModel(
+                playlistId: playlistId,
+                libraryService: c.libraryService,
+                downloadService: c.downloadService,
+                playlistService: c.playlistService,
+                toastService: c.toastService,
+                serverState: c.serverState
+            )
+        }
+    }
     @State private var showDeleteAlert = false
     @State private var showDeletePlaylistConfirm = false
     @State private var showEditSheet = false
@@ -100,17 +114,7 @@ struct PlaylistDetailMacOS: View {
             }
         }
         .task(id: container?.serverState.isOnline) {
-            guard let c = container else { return }
-            if vm == nil {
-                vm = PlaylistDetailViewModel(
-                    playlistId: playlistId,
-                    libraryService: c.libraryService,
-                    downloadService: c.downloadService,
-                    playlistService: c.playlistService,
-                    toastService: c.toastService,
-                    serverState: c.serverState
-                )
-            }
+            guard container != nil else { return }
             await vm?.load()
         }
         // An undo or redo changed this playlist's songs behind the screen's back.

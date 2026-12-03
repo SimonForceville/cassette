@@ -16,7 +16,11 @@ actor LibraryService: LibraryServiceProtocol {
     private var cachedClient: SwiftSonicClient?
     private var artistNameIndex: [String: ArtistID3]?
     private var indexBuildTask: Task<Void, Never>?
-    private var artistInfoCache: [String: ArtistInfo] = [:]
+    /// Server answers for pages that open from a click, shared with `PlaylistService`.
+    nonisolated private let pages: PageCache
+    /// The server `cachedClient` talks to, captured when it was built: pages are cached under it.
+    private var cachedClientServerId: UUID?
+    private var artistInfoInFlight: [String: Task<ArtistInfo, Error>] = [:]
     /// The library browsing is scoped to, cached on the actor. Reading it from `ServerState` per
     /// call would put a MainActor hop on every library request, including the ones auto-extend
     /// makes during playback — the stall the client cache above exists to avoid. Resolved once,
@@ -28,8 +32,10 @@ actor LibraryService: LibraryServiceProtocol {
         serverService: any ServerServiceProtocol,
         modelContainer: ModelContainer,
         downloadService: any DownloadServiceProtocol,
-        statsService: StatsService
+        statsService: StatsService,
+        pages: PageCache = PageCache()
     ) {
+        self.pages = pages
         self.serverService = serverService
         self.modelContainer = modelContainer
         self.downloadService = downloadService
@@ -50,6 +56,8 @@ actor LibraryService: LibraryServiceProtocol {
     /// selection; the client cache is deliberately left alone, since the server has not changed.
     func reloadMusicFolderScope() {
         hasResolvedMusicFolderId = false
+        // The starred list is per library too; the cached copy belongs to the old selection.
+        invalidateStarredCache()
         Logger.library.info("Music folder scope invalidated — will re-read on next request")
     }
 
@@ -62,10 +70,14 @@ actor LibraryService: LibraryServiceProtocol {
             return cached
         }
         Logger.library.debug("[CLIENT] cache miss → makeSwiftSonicClient")
+        let serverId = await MainActor.run { serverService.state.activeServer?.id }
         let fresh = try await serverService.makeSwiftSonicClient()
         Logger.library.debug("[CLIENT] ← makeSwiftSonicClient done")
+        // Two cold callers can both get here; the first one's client wins, so everything they
+        // register against it (in-flight requests, cached pages) stays attached to the same server.
+        if let cached = cachedClient { return cached }
         cachedClient = fresh
-        artistInfoCache = [:]
+        cachedClientServerId = serverId
         artistNameIndex = nil
         indexBuildTask = nil
         return fresh
@@ -89,22 +101,54 @@ actor LibraryService: LibraryServiceProtocol {
         let c = try await client()
         Logger.library.debug("[ARTIST] → client().getArtist")
         let t0 = Date()
+        let token = pages.beginFetch()
         let result = try await c.getArtist(id: id)
         let elapsed = String(format: "%.2f", Date().timeIntervalSince(t0))
         Logger.library.debug("[ARTIST] ← client().getArtist done \(elapsed, privacy: .public)s")
+        // Empty-success guard: a captive proxy answers 200 with no albums. Never cache that over a good copy.
+        if let serverId = cachedClientServerId, !(result.album ?? []).isEmpty {
+            pages.storeArtist(result, server: serverId, token: token)
+        }
         return result
     }
 
     func album(id: String) async throws -> AlbumID3 {
-        try await client().getAlbum(id: id)
+        let c = try await client()
+        let token = pages.beginFetch()
+        let result = try await c.getAlbum(id: id)
+        if let serverId = cachedClientServerId, !(result.song ?? []).isEmpty {
+            pages.storeAlbum(result, server: serverId, token: token)
+        }
+        return result
     }
+
+    nonisolated func cachedAlbum(id: String, serverId: UUID) -> AlbumID3? { pages.album(id: id, server: serverId) }
+    nonisolated func cachedArtist(id: String, serverId: UUID) -> ArtistID3? { pages.artist(id: id, server: serverId) }
+    nonisolated func cachedPlaylist(id: String, serverId: UUID) -> PlaylistWithSongs? { pages.playlist(id: id, server: serverId) }
+    nonisolated func cachedArtistInfo(forArtistID artistID: String, serverId: UUID) -> ArtistInfo? { pages.artistInfo(id: artistID, server: serverId) }
+    nonisolated func cachedStarred2(serverId: UUID) -> Starred2? { pages.starred(server: serverId) }
 
     func playlists() async throws -> [Playlist] {
         try await client().getPlaylists()
     }
 
     func playlist(id: String) async throws -> PlaylistWithSongs {
-        try await client().getPlaylist(id: id)
+        let c = try await client()
+        let token = pages.beginFetch()
+        let result = try await c.getPlaylist(id: id)
+        // Empty-success guard, as for albums. A playlist the user really emptied reaches the cache
+        // through `PlaylistService`'s mutation path, not through here.
+        if let serverId = cachedClientServerId {
+            if (result.entry ?? []).isEmpty {
+                // Never cached as content. The old copy goes too: if the playlist really was emptied
+                // elsewhere it must not keep drawing its old rows, and if this was a proxy's empty
+                // 200 the next real answer refills it.
+                pages.setPlaylist(nil, id: id, server: serverId)
+            } else {
+                pages.storePlaylist(result, server: serverId, token: token)
+            }
+        }
+        return result
     }
 
     func search(_ query: String) async throws -> SearchResult3 {
@@ -123,16 +167,29 @@ actor LibraryService: LibraryServiceProtocol {
     }
 
     func star(songIds: [String], albumIds: [String], artistIds: [String]) async throws {
+        invalidateStarredCache()
+        defer { invalidateStarredCache() }
         try await client().star(songIds: songIds, albumIds: albumIds, artistIds: artistIds)
     }
 
     func unstar(songIds: [String], albumIds: [String], artistIds: [String]) async throws {
+        invalidateStarredCache()
+        defer { invalidateStarredCache() }
         try await client().unstar(songIds: songIds, albumIds: albumIds, artistIds: artistIds)
     }
 
     func getStarred2() async throws -> Starred2 {
         let scope = await musicFolderScope()
-        return try await client().getStarred2(musicFolderId: scope)
+        let c = try await client()
+        let token = pages.beginFetch()
+        let result = try await c.getStarred2(musicFolderId: scope)
+        if let serverId = cachedClientServerId { pages.storeStarred(result, server: serverId, token: token) }
+        return result
+    }
+
+    /// Stars change the starred list on the server, so the copy kept for the best-of page is wrong from here.
+    private func invalidateStarredCache() {
+        if let serverId = cachedClientServerId { pages.invalidateStarred(server: serverId) }
     }
 
     func recentlyAddedAlbums(size: Int) async throws -> [AlbumID3] {
@@ -538,23 +595,35 @@ actor LibraryService: LibraryServiceProtocol {
 
 
     func getArtistInfo(forArtistID artistID: String, count: Int) async throws -> ArtistInfo {
-        if let cached = artistInfoCache[artistID] {
+        // Client first: it fixes which server the cache is read under, and is what makes the
+        // in-flight check below see every concurrent caller, including the very first ones.
+        let c = try await client()
+        if let serverId = cachedClientServerId, let cached = pages.artistInfo(id: artistID, server: serverId) {
             Logger.library.debug("[ARTIST-INFO] cache hit artistId=\(artistID, privacy: .public) similarCount=\(cached.similarArtist?.count ?? 0, privacy: .public)")
             return cached
         }
-        Logger.library.debug("[ARTIST-INFO] cache miss — network call artistId=\(artistID, privacy: .public) count=\(count, privacy: .public)")
-        let started = Date()
-        do {
-            let info = try await client().getArtistInfo2(id: artistID, count: count)
-            let elapsed = Date().timeIntervalSince(started)
-            Logger.library.debug("[ARTIST-INFO] success artistId=\(artistID, privacy: .public) \(String(format: "%.2f", elapsed), privacy: .public)s similarCount=\(info.similarArtist?.count ?? 0, privacy: .public)")
-            artistInfoCache[artistID] = info
-            return info
-        } catch {
-            let elapsed = Date().timeIntervalSince(started)
-            Logger.library.warning("[ARTIST-INFO] FAILED after \(String(format: "%.2f", elapsed), privacy: .public)s artistId=\(artistID, privacy: .public): \(error, privacy: .public)")
-            throw error
+        // The artist page and the similar-artists section both ask, now at the same time: one request serves both.
+        if let running = artistInfoInFlight[artistID] { return try await running.value }
+        let serverId = cachedClientServerId
+        let token = pages.beginFetch()
+        let task = Task { [pages] () throws -> ArtistInfo in
+            Logger.library.debug("[ARTIST-INFO] cache miss — network call artistId=\(artistID, privacy: .public) count=\(count, privacy: .public)")
+            let started = Date()
+            do {
+                let info = try await c.getArtistInfo2(id: artistID, count: count)
+                let elapsed = Date().timeIntervalSince(started)
+                Logger.library.debug("[ARTIST-INFO] success artistId=\(artistID, privacy: .public) \(String(format: "%.2f", elapsed), privacy: .public)s similarCount=\(info.similarArtist?.count ?? 0, privacy: .public)")
+                if let serverId { pages.storeArtistInfo(info, id: artistID, server: serverId, token: token) }
+                return info
+            } catch {
+                let elapsed = Date().timeIntervalSince(started)
+                Logger.library.warning("[ARTIST-INFO] FAILED after \(String(format: "%.2f", elapsed), privacy: .public)s artistId=\(artistID, privacy: .public): \(error, privacy: .public)")
+                throw error
+            }
         }
+        artistInfoInFlight[artistID] = task
+        defer { artistInfoInFlight[artistID] = nil }
+        return try await task.value
     }
 
     func getArtistMBID(forArtistID artistID: String) async throws -> String? {

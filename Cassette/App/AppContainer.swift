@@ -72,7 +72,9 @@ final class AppContainer {
         let stats = StatsService(modelContainer: modelContainer)
         statsService = stats
 
-        let server = ServerService(state: serverState, keychain: keychain, modelContainer: modelContainer, audioStreamCache: cache)
+        // One cache for the pages that open from a click, shared by the services that read, edit and clear them.
+        let pages = PageCache(directory: inMemory ? nil : PageCache.defaultDirectory())
+        let server = ServerService(state: serverState, keychain: keychain, modelContainer: modelContainer, audioStreamCache: cache, pageCache: pages)
         serverService = server
         lyricsService = LyricsService(serverService: server, modelContainer: modelContainer)
         wrappedPlaylistService = WrappedPlaylistService(serverService: server, statsService: stats)
@@ -82,7 +84,7 @@ final class AppContainer {
         let download = DownloadService(serverService: server, modelContainer: modelContainer, toastService: toastService, cacheSettings: cacheSettings)
         downloadService = download
 
-        let library = LibraryService(serverService: server, modelContainer: modelContainer, downloadService: download, statsService: stats)
+        let library = LibraryService(serverService: server, modelContainer: modelContainer, downloadService: download, statsService: stats, pages: pages)
         libraryService = library
 
         artworkImageCache = ArtworkImageCache(downloadService: download, libraryService: library)
@@ -127,7 +129,7 @@ final class AppContainer {
         favoritesService = FavoritesService(libraryService: library, serverState: serverState, modelContainer: modelContainer)
         let pin = PinService(modelContainer: modelContainer)
         pinService = pin
-        let playlist = PlaylistService(serverService: server, modelContainer: modelContainer, downloadService: download)
+        let playlist = PlaylistService(serverService: server, modelContainer: modelContainer, downloadService: download, pages: pages)
         playlistService = playlist
 
         guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {

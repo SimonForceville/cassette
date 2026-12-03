@@ -40,6 +40,21 @@ final class ArtistBestOfViewModel {
         self.libraryService = libraryService
         self.downloadService = downloadService
         self.serverState = serverState
+        // The last starred list, drawn before the first frame; `load()` revalidates it. A star or
+        // unstar drops it, and the screen filters unstarred rows out live on top of it anyway.
+        if serverState.isOnline,
+           let serverId = serverState.activeServer?.id,
+           let cached = libraryService.cachedStarred2(serverId: serverId) {
+            apply(cached)
+        }
+    }
+
+    private func apply(_ starred: Starred2) {
+        rawSongs = (starred.song ?? []).filter {
+            ArtistBestOf.matches($0, artistId: artistId, artistName: artistName)
+        }
+        let fresh = ArtistBestOf.songs(of: artistId, named: artistName, in: starred.song ?? [])
+        if fresh != songs { songs = fresh }
     }
 
     func load() async {
@@ -47,11 +62,7 @@ final class ArtistBestOfViewModel {
         error = nil
         defer { isLoading = false }
         do {
-            let starred = try await libraryService.getStarred2()
-            rawSongs = (starred.song ?? []).filter {
-                ArtistBestOf.matches($0, artistId: artistId, artistName: artistName)
-            }
-            songs = ArtistBestOf.songs(of: artistId, named: artistName, in: starred.song ?? [])
+            apply(try await libraryService.getStarred2())
         } catch {
             self.error = UserFacingError.from(error)
         }

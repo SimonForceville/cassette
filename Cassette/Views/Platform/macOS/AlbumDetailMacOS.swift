@@ -21,7 +21,20 @@ struct AlbumDetailMacOS: View {
 
     @Environment(\.appContainer) private var container
     @Environment(\.dismiss) private var dismiss
-    @State private var vm: AlbumDetailViewModel?
+    /// Built while the first `body` runs, not in `.task`, so a revisit draws its cached content in the first frame.
+    @State private var vmHolder = ViewModelHolder<AlbumDetailViewModel>()
+    private var vm: AlbumDetailViewModel? {
+        vmHolder.resolve {
+            guard let c = container else { return nil }
+            return AlbumDetailViewModel(
+                albumId: albumId,
+                libraryService: c.libraryService,
+                downloadService: c.downloadService,
+                toastService: c.toastService,
+                serverState: c.serverState
+            )
+        }
+    }
     @State private var songToAddToPlaylist: DisplayableSong?
     /// Selected rows, as positions in `vm.songs`.
     @State private var selectedRows: Set<Int> = []
@@ -38,16 +51,7 @@ struct AlbumDetailMacOS: View {
         .toolbar { albumToolbar }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .task(id: container?.serverState.isOnline) {
-            guard let c = container else { return }
-            if vm == nil {
-                vm = AlbumDetailViewModel(
-                    albumId: albumId,
-                    libraryService: c.libraryService,
-                    downloadService: c.downloadService,
-                    toastService: c.toastService,
-                    serverState: c.serverState
-                )
-            }
+            guard container != nil else { return }
             await vm?.load()
         }
     }
