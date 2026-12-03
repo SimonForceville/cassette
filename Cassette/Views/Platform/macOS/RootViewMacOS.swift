@@ -37,8 +37,10 @@ struct RootViewMacOS: View {
                 // sidebar (server row included) is never covered or faded.
                 VStack(spacing: 0) {
                     detailContent
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // minHeight 0: a page taller than the window must not push the bar out.
+                        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                     BottomPlayerBar(onArtworkTap: { withAnimation { isShowingFullPlayer = true } })
+                        .layoutPriority(1)
                 }
             }
             .navigationSplitViewStyle(.balanced)
@@ -267,26 +269,26 @@ struct RootViewMacOS: View {
     @ViewBuilder
     private var userFooter: some View {
         if let server = container?.serverState.activeServer {
-            VStack(spacing: 0) {
-                Divider()
-                HStack(spacing: 8) {
-                    Image(systemName: "server.rack")
+            HStack(spacing: 8) {
+                Image(systemName: "server.rack")
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(server.displayName)
+                        .font(.callout)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                    Text(server.username)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(server.displayName)
-                            .font(.callout)
-                            .fontWeight(.medium)
-                            .lineLimit(1)
-                        Text(server.username)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer()
+                        .lineLimit(1)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                Spacer()
             }
+            .padding(.horizontal, 12)
+            // As tall as the player bar, hairline on top like it, so the two lines meet
+            // across the window.
+            .frame(height: CassetteMacOSLayout.playerBarHeight)
+            .overlay(alignment: .top) { Divider() }
         }
     }
 

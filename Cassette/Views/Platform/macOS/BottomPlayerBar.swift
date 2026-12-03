@@ -57,17 +57,28 @@ struct BottomPlayerBar: View {
             playbackControls
                 .padding(.horizontal, 16)
 
-            // Kept to a readable width in the middle of a full-width bar.
-            Spacer(minLength: 0)
-            centerBlock
-                .frame(maxWidth: 520)
-                .padding(.horizontal, 12)
-            Spacer(minLength: 0)
+            nowPlayingInfo
+                .frame(width: isCompact ? 170 : 250, alignment: .leading)
+                .padding(.trailing, 16)
 
-            if !isCompact {
-                secondaryActions
-                    .padding(.horizontal, 16)
+            // The progress bar takes whatever width the bar has left.
+            if isLiveStream {
+                Spacer(minLength: 0)
+            } else {
+                thinScrubber
+                    .frame(maxWidth: .infinity)
             }
+
+            // Everything that acts on the current song sits together on the right, next to volume.
+            HStack(spacing: 12) {
+                if !noTrack {
+                    ellipsisMenu
+                }
+                if !isCompact {
+                    secondaryActions
+                }
+            }
+            .padding(.horizontal, 16)
         }
         .frame(height: CassetteMacOSLayout.playerBarHeight)
         // A full-width bar docked under the content, like a status bar: opaque, with a hairline
@@ -103,36 +114,23 @@ struct BottomPlayerBar: View {
 
     // MARK: - Center Block
 
-    @ViewBuilder
-    private var centerBlock: some View {
-        VStack(spacing: 3) {
-            HStack(alignment: .center, spacing: 10) {
-                artworkThumbnail
+    private var nowPlayingInfo: some View {
+        HStack(alignment: .center, spacing: 10) {
+            artworkThumbnail
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(displayTitle)
-                        .font(.system(size: 12, weight: .semibold))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(displayTitle)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .foregroundStyle(!hasContent ? .secondary : .primary)
+                if isLiveStream {
+                    liveIndicator
+                } else {
+                    Text(artistAlbumLine)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.primary.opacity(0.6))
                         .lineLimit(1)
-                        .foregroundStyle(!hasContent ? .secondary : .primary)
-                    if isLiveStream {
-                        liveIndicator
-                    } else {
-                        Text(artistAlbumLine)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.primary.opacity(0.6))
-                            .lineLimit(1)
-                    }
                 }
-
-                Spacer(minLength: 0)
-
-                if !noTrack {
-                    ellipsisMenu
-                }
-            }
-
-            if !isLiveStream {
-                thinScrubber
             }
         }
     }
@@ -372,7 +370,9 @@ struct BottomPlayerBar: View {
     private var secondaryActions: some View {
         HStack(spacing: 8) {
             // Swap between icons and volume slider; volume button stays anchored on the right.
-            ZStack {
+            // Trailing, so the icons sit against the volume button rather than at the far edge
+            // of the wider slider panel.
+            ZStack(alignment: .trailing) {
                 secondaryIconsGroup
                     .opacity(showVolumeSlider ? 0 : 1)
                     .allowsHitTesting(!showVolumeSlider)
