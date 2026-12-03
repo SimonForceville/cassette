@@ -24,6 +24,8 @@
 > - **Remove from Playlist** in a playlist song's right-click menu.
 > - **Settings**: hide sidebar sections (Radio, Fresh Releases, Wrapped, library sections); turn off the weekly mood playlists.
 > - Clicks between the player bar's controls no longer reach whatever is underneath.
+> - **Faster pages**: album, artist and playlist pages show from a cache (memory, then a disk snapshot after relaunch) and refresh in the background — a playlist opens in ~0.1 s instead of ~0.8 s, a revisited album in ~0.03 s. The Songs screen keeps your library between visits and launches (~0.6–1.2 s instead of ~4 s every time), showing the first page while the rest loads. Numbers measured in a macOS VM with release builds.
+> - A ⌘A on a huge song list no longer freezes the app.
 > <!-- /fork-changes -->
 
 ---
