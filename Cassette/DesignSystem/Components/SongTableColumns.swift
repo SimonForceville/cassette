@@ -137,6 +137,13 @@ struct SongTableHeader: View {
         .foregroundStyle(.secondary)
         .padding(.trailing, CassetteSpacing.s)
         .padding(.vertical, 5)
+        // Pinned over the rows while scrolling: opaque, and wider than the header cell so no
+        // row shows through at its edges.
+        .background {
+            Rectangle().fill(.background)
+                .padding(.horizontal, -24)
+                .padding(.vertical, -2)
+        }
         .contentShape(Rectangle())
         .contextMenu { columnMenu }
     }

@@ -195,7 +195,17 @@ nonisolated struct SongTableSort: Hashable, Sendable, RawRepresentable {
             let (va, vb) = (a.1, b.1)
             let result: ComparisonResult?
             switch key {
-            case .album: result = compareText(va.album, vb.album)
+            case .album:
+                // Within an album, disc and track order (always first to last), not titles.
+                if let r = compareText(va.albumSortKey, vb.albumSortKey) {
+                    result = r
+                } else if a.0.albumId != b.0.albumId {
+                    // Same name, different albums: keep each album's tracks together.
+                    result = (a.0.albumId ?? "") < (b.0.albumId ?? "") ? .orderedAscending : .orderedDescending
+                } else {
+                    let ta = ((a.0.discNumber ?? 1), (a.0.track ?? 0)), tb = ((b.0.discNumber ?? 1), (b.0.track ?? 0))
+                    result = ta == tb ? nil : (ta < tb ? .orderedAscending : .orderedDescending)
+                }
             case .genre: result = compareText(va.genre, vb.genre)
             case .mood: result = compareText(va.mood, vb.mood)
             case .year: result = compareNumber(value(va.year), value(vb.year))
@@ -250,6 +260,9 @@ nonisolated struct SongColumnValues: Hashable, Sendable {
     let year: Int?
     let bpm: Int?
     let album: String
+    /// `album` for sorting: Navidrome's "[Unknown Album]" placeholder counts as missing, so it
+    /// sorts last instead of first.
+    var albumSortKey: String { album.hasPrefix("[Unknown") ? "" : album }
     let genre: String
     /// Plain mood tags, comma-separated; the prefixed energy/valence buckets are split out.
     let mood: String

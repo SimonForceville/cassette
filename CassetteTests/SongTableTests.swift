@@ -104,3 +104,17 @@ struct SongTableTests {
         #expect(relaunched.ratings(for: key).isEmpty)
     }
 }
+
+@Suite("Songs table album ordering")
+struct SongTableAlbumOrderTests {
+    @Test func unknownAlbumSortsLastAndTracksKeepAlbumOrder() {
+        let songs = [
+            Song(id: "u", title: "A", album: "[Unknown Album]"),
+            Song(id: "b2", title: "A", album: "Blue", track: 2),
+            Song(id: "b1", title: "Z", album: "Blue", track: 1),
+            Song(id: "a", title: "M", album: "Amber"),
+        ]
+        let display = SongsDisplay.make(from: songs, sort: SongTableSort(key: .album, ascending: true))
+        #expect(display.songs.map(\.id) == ["a", "b1", "b2", "u"])
+    }
+}
