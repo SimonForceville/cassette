@@ -71,7 +71,10 @@ struct RootViewMacOS: View {
         }
         .frame(minWidth: 1100, minHeight: 500)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .onAppear { SpaceBarPlayPause.installIfNeeded() }
+        .onAppear {
+            SpaceBarPlayPause.installIfNeeded()
+            TextEditingKeyPassthrough.installIfNeeded()
+        }
         .onChange(of: selection) { _, _ in
             if isShowingFullPlayer { withAnimation { isShowingFullPlayer = false } }
         }
