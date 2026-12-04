@@ -6,6 +6,7 @@ On macOS, an "Add to Library" section at the end of search results asks the libr
 candidates when the user clicks, lets them add one, and follows the addition until it lands.
 
 ## Current state
+- 2026-12-04: tested in the macOS test VM against a mock agent (works end to end); VM speed probe unchanged against main (page opens, Songs open, scroll).
 - `AcquisitionTracker` (Services/LibraryAgent): app-wide, created once in AppContainer; remembers jobs by title+artist, polls `job(id:)`, fires the "Added" toast once.
 - `AddToLibraryViewModel` (ViewModels): Find row -> searching -> up to 3 candidates / error; `reset()` on a new query.
 - `AddToLibrarySection.swift` (Views/Main, macOS only): section, candidate rows, `AcquisitionPoller` (background of SearchView's content, polls every 5 s while on screen), `SearchNoResultsView`.
