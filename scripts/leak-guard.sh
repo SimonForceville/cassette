@@ -122,8 +122,13 @@ warn_no_denylist() {
 mode="${1:-}"
 case "$mode" in
     install)
-        hooks_dir="$(git rev-parse --git-common-dir)/hooks"
+        hooks_dir="$(cd "$(git rev-parse --git-common-dir)" && pwd)/hooks"
         mkdir -p "$hooks_dir"
+        # A copy of the guard beside the hooks: the fallback for any checkout whose tree lacks
+        # scripts/leak-guard.sh (an upstream branch, an old feature branch, an upstream-only clone).
+        cp "$0" "$hooks_dir/leak-guard.sh"
+        chmod +x "$hooks_dir/leak-guard.sh"
+        echo "installed $hooks_dir/leak-guard.sh (fallback copy)"
         for hook in pre-commit commit-msg pre-push; do
             case $hook in
                 pre-commit) args='staged' ;;
@@ -136,12 +141,11 @@ case "$mode" in
             fi
             cat >"$target" <<EOF
 #!/bin/sh
-# Installed by scripts/leak-guard.sh install. Fails closed if the guard cannot be found.
+# Installed by scripts/leak-guard.sh install. Uses the checkout's own guard, else the copy
+# installed beside this hook; fails closed if neither exists.
 guard="\$(git rev-parse --show-toplevel)/scripts/leak-guard.sh"
-if [ ! -f "\$guard" ]; then
-    guard="\$(mktemp)"
-    git show main:scripts/leak-guard.sh >"\$guard" 2>/dev/null || { echo "leak-guard: guard script not found; refusing." >&2; exit 1; }
-fi
+[ -f "\$guard" ] || guard="$hooks_dir/leak-guard.sh"
+[ -f "\$guard" ] || { echo "leak-guard: guard script not found; refusing." >&2; exit 1; }
 exec bash "\$guard" $args
 EOF
             chmod +x "$target"
