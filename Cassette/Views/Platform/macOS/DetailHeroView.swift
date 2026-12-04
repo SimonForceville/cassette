@@ -6,13 +6,15 @@
 #if os(macOS)
 import SwiftUI
 
-struct DetailHeroView: View {
+struct DetailHeroView<Accessory: View>: View {
     let coverArtId: String?
     let title: String
     let primaryLine: String?
     let secondaryLine: String?
     let primaryAction: () -> Void
     let secondaryAction: () -> Void
+    /// More buttons after Play and Shuffle, in the same row.
+    @ViewBuilder let accessory: () -> Accessory
 
     var body: some View {
         HStack(alignment: .top, spacing: 32) {
@@ -83,10 +85,26 @@ struct DetailHeroView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
+
+                accessory()
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .frame(height: CassetteMacOSLayout.heroCoverArtSize)
+    }
+}
+
+extension DetailHeroView where Accessory == EmptyView {
+    init(
+        coverArtId: String?,
+        title: String,
+        primaryLine: String?,
+        secondaryLine: String?,
+        primaryAction: @escaping () -> Void,
+        secondaryAction: @escaping () -> Void
+    ) {
+        self.init(coverArtId: coverArtId, title: title, primaryLine: primaryLine, secondaryLine: secondaryLine,
+                  primaryAction: primaryAction, secondaryAction: secondaryAction, accessory: { EmptyView() })
     }
 }
 #endif

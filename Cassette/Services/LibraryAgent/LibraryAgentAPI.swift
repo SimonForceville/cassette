@@ -164,6 +164,45 @@ nonisolated struct LibraryAgentJob: Decodable, Sendable, Hashable, Identifiable 
     }
 }
 
+/// A library song the agent thinks fits a playlist. Only the id matters: Cassette reads the song
+/// itself from the music server, so title and artist are a fallback for logs.
+nonisolated struct LibraryAgentSuggestion: Decodable, Sendable, Hashable {
+    let songId: String
+    let title: String?
+    let artist: String?
+    /// One short line on why it fits ("sounds like X and Y"), if the agent gives one.
+    let reason: String?
+}
+
+/// Up to the asked number of suggestions; `message` says why there are none, when there are none.
+nonisolated struct LibraryAgentSuggestions: Decodable, Sendable {
+    let suggestions: [LibraryAgentSuggestion]
+    let message: String?
+
+    private enum CodingKeys: String, CodingKey { case suggestions, message }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        // A malformed row (a newer agent) is dropped rather than failing the whole answer.
+        suggestions = (try c.decodeIfPresent([Lossy<LibraryAgentSuggestion>].self, forKey: .suggestions) ?? []).compactMap(\.value)
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+    }
+
+    init(suggestions: [LibraryAgentSuggestion], message: String? = nil) {
+        self.suggestions = suggestions
+        self.message = message
+    }
+}
+
+/// Decodes one element of an array, or nothing when that element doesn't decode.
+private nonisolated struct Lossy<T: Decodable & Sendable>: Decodable, Sendable {
+    let value: T?
+
+    init(from decoder: any Decoder) throws {
+        value = try? T(from: decoder)
+    }
+}
+
 nonisolated enum LibraryAgentError: LocalizedError, Sendable {
     case notConfigured
     case unauthorized

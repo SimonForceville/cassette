@@ -57,6 +57,8 @@ protocol LibraryServiceProtocol: AnyObject, Sendable {
     func fetchAllTracks(forArtistID artistID: String) async throws -> [DisplayableSong]
     func playlists() async throws -> [Playlist]
     func playlist(id: String) async throws -> PlaylistWithSongs
+    /// One song by id (`getSong`).
+    func song(id: String) async throws -> Song
     func search(_ query: String) async throws -> SearchResult3
     func coverArtURL(id: String, size: Int?) async -> URL?
     func streamURL(songId: String) async -> URL?
@@ -176,6 +178,9 @@ extension LibraryServiceProtocol {
 
     /// Default no-op: a conformer with no scope to cache has nothing to drop.
     func reloadMusicFolderScope() async {}
+
+    /// Default: unknown, so the many lightweight test conformers need not implement it.
+    func song(id: String) async throws -> Song { throw URLError(.resourceUnavailable) }
 
     /// Default no-op keeps lightweight offline/test conformers source-compatible.
     func setRating(songId: String, rating: Int) async throws {}

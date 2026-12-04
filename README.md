@@ -29,7 +29,7 @@
 > - **Songs table**: optional sortable columns (Album, Genre, Year, Rating, Plays, Last Played, Added, BPM, Mood, Energy, Valence, Format); right-click the header to pick them. Ratings are editable and saved to the server.
 > - **Column browser** above Songs (⌘B): Genre → Artist → Album, each pick narrowing the table.
 > - **History** next to the queue: what was played on this Mac, by day.
-> - **Library agent** (optional, Settings › Integrations): connect a self-hosted assistant ([API](docs/library-agent-api.md)) to add music from search, build a playlist from a song, and learn from songs removed from playlists. The player bar gets a Remove from Playlist button while playing from a playlist.
+> - **Library agent** (optional, Settings › Integrations): connect a self-hosted assistant ([API](docs/library-agent-api.md)) to add music from search, build a playlist from a song, suggest library songs for a playlist (listen first, then add or turn down), and learn from songs removed from playlists. The player bar gets a Remove from Playlist button while playing from a playlist.
 > - New app icon: black records on white.
 > <!-- /fork-changes -->
 

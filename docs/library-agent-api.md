@@ -27,6 +27,8 @@ something already in the library, and `503` while the music server is unreachabl
 | `GET /jobs?kind=acquisition&active=1` | | `{ "jobs": [Job] }` |
 | `POST /playlists/<playlistId>/keep` | | `204`: the playlist no longer expires |
 | `POST /feedback/bad-match` | `{ "playlistId", "songId" }` | `204` |
+| `POST /playlists/<playlistId>/suggestions` | `{ "limit", "exclude" }` | `{ "suggestions": [Suggestion], "message"? }` |
+| `POST /feedback/added` | `{ "playlistId", "songId" }` | `204` |
 
 **Candidate**: `id` (opaque, valid for an hour), `kind` (`track` or `album`), `title`,
 `artist`, `source`, `availability` (`new`, `queued` or `in_library`); tracks may add `album`,
@@ -42,3 +44,21 @@ add `playlistId` and `name` when done. An acquisition can stay `queued` for hour
 
 **Bad match**: Cassette removes the song from the playlist through the Subsonic API first,
 then reports it, so the agent leaves it out when it rebuilds or extends that playlist.
+
+**Suggestions** ("Suggest New Adds" on a playlist page): up to `limit` (Cassette asks for 5)
+songs already in the library that would fit the playlist, best first. The agent leaves out
+the playlist's own songs, the songs in `exclude` (the ones Cassette has already shown), and
+songs reported as bad matches for that playlist. It answers within a few seconds, like any
+other call. A **Suggestion** is `songId` (the server's song id) with optional `title`,
+`artist` and `reason` (one short line on why it fits); Cassette reads the song itself from
+the server. With nothing to suggest, `suggestions` is empty and `message` (otherwise `null`)
+says why; Cassette shows it as is. That is also how the agent declines a playlist it rebuilds
+from its own definition, where a song added by hand would not last: an empty list, and a message
+saying where to change the playlist instead. `404` for a playlist the agent can't see.
+
+The user listens first and then decides. **Add**: Cassette appends the song through the
+Subsonic API, then posts `/feedback/added`, so the agent keeps the song when it rebuilds the
+playlist. **Not for this playlist**: Cassette posts `/feedback/bad-match`, as for a removal,
+and the agent stops suggesting that song, in any release, there. Songs the user does neither
+with are only excluded for as long as the panel stays open. `/feedback/added` may be sent twice
+for the same song; it answers `404` for a song it doesn't know.
