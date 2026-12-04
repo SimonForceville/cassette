@@ -9,7 +9,7 @@ import AppKit
 import OSLog
 import UniformTypeIdentifiers
 
-private enum RightPanel { case lyrics, queue }
+private enum RightPanel { case lyrics, queue, history }
 
 struct FullPlayerExpandedView: View {
     @Binding var isPresented: Bool
@@ -580,7 +580,7 @@ struct FullPlayerExpandedView: View {
     private var rightPanelColumn: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(selectedPanel == .lyrics ? "Lyrics" : "Up Next")
+                Text(selectedPanel == .lyrics ? "Lyrics" : selectedPanel == .history ? "History" : "Up Next")
                     .font(.system(size: 14, weight: .semibold))
                 Spacer()
                 if selectedPanel == .queue, let ps = playerState {
@@ -617,6 +617,8 @@ struct FullPlayerExpandedView: View {
                     }
                 case .queue:
                     queueContent
+                case .history:
+                    ListeningHistoryView()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -647,6 +649,18 @@ struct FullPlayerExpandedView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                 }
                 .buttonStyle(.plain)
+
+                Button {
+                    withAnimation(.smooth(duration: 0.3)) { selectedPanel = .history }
+                } label: {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .foregroundStyle(.white)
+                        .padding(6)
+                        .background(selectedPanel == .history ? CassetteColors.accentBackground : .clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+                .help(Text("Recently played"))
             }
             .font(.system(size: 14))
             .padding(16)

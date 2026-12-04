@@ -12,6 +12,8 @@ struct QueueView: View {
     @Environment(\.appContainer) private var container
     @Environment(\.cassettePlayingAccent) private var playingAccent
     #if os(macOS)
+    /// Up Next or History, remembered between openings.
+    @AppStorage("cassette.queueShowsHistory") private var showsHistory = false
     @State private var draggedQueueIndex: Int?
     @State private var dropTargetGap: Int?
     #endif
@@ -20,8 +22,13 @@ struct QueueView: View {
         #if os(macOS)
         VStack(spacing: 0) {
             HStack {
-                Text("Queue")
-                    .font(.headline)
+                Picker("", selection: $showsHistory) {
+                    Text("Up Next").tag(false)
+                    Text("History").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
                 Spacer()
                 Button {
                     Task {
@@ -41,7 +48,11 @@ struct QueueView: View {
 
             Divider()
 
-            queueContent
+            if showsHistory {
+                ListeningHistoryView()
+            } else {
+                queueContent
+            }
         }
         #else
         // iOS no longer presents QueueView as a sheet — the queue is inline in FullPlayerView via
