@@ -84,6 +84,10 @@ actor PlaylistService: PlaylistServiceProtocol {
         return playlist
     }
 
+    func invalidatePlaylistList() {
+        listCache = nil
+    }
+
     // MARK: - Create / Delete
 
     @discardableResult

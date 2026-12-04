@@ -55,8 +55,8 @@ func postPlaylistDeleted() {
     NotificationCenter.default.post(name: .cassettePlaylistDeleted, object: nil)
 }
 
-/// A playlist's songs changed outside the screen showing it (an undo or a redo). The playlist's detail screen and
-/// the playlist list observe this to reload.
+/// A playlist's songs changed outside the screen showing it (an undo or a redo), or a playlist appeared that the list
+/// has not seen (one the library agent built). The playlist's detail screen and the playlist list observe this to reload.
 func postPlaylistContentsChanged(playlistId: String) {
     NotificationCenter.default.post(
         name: .cassettePlaylistContentsChanged,
