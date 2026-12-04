@@ -116,19 +116,27 @@ struct ShowInPlaylistsSheet: View {
     }
 
     private func open(_ playlist: PlaylistMembership) {
-        container?.showInPlaylists.dismiss()
-        postNavigateToPlaylist(playlistId: playlist.id, name: playlist.name, coverArtId: playlist.coverArt)
+        container?.showInPlaylists.open(playlist)
     }
 }
 
 /// Presents the sheet for whichever song `presenter.song` names. Applied once, at the macOS root.
 struct ShowInPlaylistsPresentation: ViewModifier {
     let presenter: ShowInPlaylistsPresenter?
+    /// Opens the picked playlist. The root pushes it onto the stack on screen: switching section first (what
+    /// `postNavigateToPlaylist` does) loses the push when the current section already shows a pushed page.
+    let openPlaylist: (PlaylistMembership) -> Void
 
     func body(content: Content) -> some View {
         // Read in `body`, so Observation re-renders this modifier when a menu sets the song.
         let song = presenter?.song
-        content.sheet(item: Binding(get: { song }, set: { presenter?.song = $0 })) { song in
+        content.sheet(
+            item: Binding(get: { song }, set: { presenter?.song = $0 }),
+            onDismiss: {
+                guard let playlist = presenter?.takePendingPlaylist() else { return }
+                openPlaylist(playlist)
+            }
+        ) { song in
             ShowInPlaylistsSheet(song: song)
         }
     }

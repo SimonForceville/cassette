@@ -6,7 +6,11 @@ Branch: feat/show-in-playlists (from main) · Worktree: main · Plan: none · Up
 playlists that contain the song; clicking one opens it.
 
 ## Current state
-Implemented and building (macOS and iOS, no new warnings): `PlaylistMembershipIndex` (16 tests passing, full CassetteTests suite green), `ShowInPlaylistsPresenter` + `ShowInPlaylistsViewModel`, `ShowInPlaylistsSheet` (presented from `RootViewMacOS`), `ShowInPlaylistsButton` in the song context menu (`SongContextMenuItems`), the queue row menu, the bottom player bar and the full player ⋯ menus. Review fixes: empty-success guards (an empty list or an empty playlist body whose count says otherwise never wipes the index), offline answers from the saved index without network, the root sheet presented through an observing modifier. Not yet checked by hand in the running app.
+Done and checked in the running app (test VM, real server, 41 playlists): the cold build shows
+"Checking playlists… n of 41" for about two seconds, a warm lookup is instant, a song in four
+playlists lists all four, a song in none shows the empty state, and clicking a row opens the
+playlist. Entries verified in the song row menu and the player bar's ⋯ menu. 16 index tests pass,
+full CassetteTests suite green. Not seen by hand: the offline footer and the full player's ⋯ entry.
 
 ## Decisions (with reasons)
 - Local index in Cassette over the plain Subsonic API, not a library-agent endpoint. Subsonic and
@@ -21,7 +25,13 @@ Implemented and building (macOS and iOS, no new warnings): `PlaylistMembershipIn
 - No hooks into `PlaylistService` mutations: a local edit bumps `changed` on the server, and the
   next lookup picks it up.
 - UI is a sheet presented from the macOS root (one presenter on `AppContainer`), so every menu
-  can open it without threading callbacks. Navigation uses `postNavigateToPlaylist`.
+  can open it without threading callbacks.
+- Opening a playlist pushes it onto the stack on screen, after the sheet has closed, instead of
+  `postNavigateToPlaylist`. That notification switches to Home and pushes, and the push is lost when
+  the current section already shows a pushed page (same for the player bar's Go to Album/Artist: a
+  separate, pre-existing bug).
+- Cassette's virtual "The best of <artist>" playlists (built from stars, not on the server) are not
+  listed: they are not server playlists.
 - Smart playlists can't be told apart (SwiftSonic exposes no `readonly`/`validUntil`); their
   membership is as fresh as their last server-side evaluation, same as in Navidrome's own UI.
 - Empty answers are distrusted, as in `PageCache`: a captive proxy answers 200 with nothing. Cost: a
@@ -33,4 +43,4 @@ Implemented and building (macOS and iOS, no new warnings): `PlaylistMembershipIn
 - None.
 
 ## Next concrete step
-Run the app (macOS) against a server with playlists: right-click a song > Show in Playlists…, check the cold build progress, the empty state, the offline footer, and that clicking a row opens the playlist.
+User review, then `/handoff` to merge into main.

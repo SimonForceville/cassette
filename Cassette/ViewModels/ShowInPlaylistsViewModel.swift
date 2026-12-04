@@ -12,9 +12,24 @@ import Observation
 @Observable
 final class ShowInPlaylistsPresenter {
     var song: DisplayableSong?
+    /// The playlist the user picked, opened once the sheet has gone, so the page is not pushed underneath a
+    /// sheet that is still closing.
+    private var pendingPlaylist: PlaylistMembership?
 
     func present(_ song: DisplayableSong) { self.song = song }
     func dismiss() { song = nil }
+
+    /// Closes the sheet and remembers which playlist to open after it.
+    func open(_ playlist: PlaylistMembership) {
+        pendingPlaylist = playlist
+        song = nil
+    }
+
+    /// The playlist picked before the sheet closed, if any; cleared by reading it.
+    func takePendingPlaylist() -> PlaylistMembership? {
+        defer { pendingPlaylist = nil }
+        return pendingPlaylist
+    }
 }
 
 /// State behind the "Show in Playlists" sheet: draws the saved answer at once, then replaces it with the

@@ -34,7 +34,10 @@ struct RootViewMacOS: View {
 
     /// The sheet any song menu opens through `AppContainer.showInPlaylists`.
     private func presentations(_ content: some View) -> some View {
-        content.modifier(ShowInPlaylistsPresentation(presenter: container?.showInPlaylists))
+        content.modifier(ShowInPlaylistsPresentation(presenter: container?.showInPlaylists) { playlist in
+            withAnimation { isShowingFullPlayer = false }
+            navigationPath.append(HomeDestination.playlistById(id: playlist.id, name: playlist.name, coverArtId: playlist.coverArt, hasZoomSource: false))
+        })
     }
 
     private var mainContent: some View {
