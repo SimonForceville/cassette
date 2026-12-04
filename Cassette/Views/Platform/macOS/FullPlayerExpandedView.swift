@@ -443,6 +443,9 @@ struct FullPlayerExpandedView: View {
             Button("Add to Playlist…") { showAddToPlaylist = true }
                 .disabled(!isOnline)
             if let track = currentTrack {
+                ShowInPlaylistsButton(song: track, showsIcon: false)
+            }
+            if let track = currentTrack {
                 CreatePlaylistFromSongButton(song: track, showsIcon: false)
                 Divider()
                 SongShareButton(song: track, showsIcon: false)

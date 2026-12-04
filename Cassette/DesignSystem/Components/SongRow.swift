@@ -316,6 +316,10 @@ struct SongContextMenuItems: View {
         }
         .disabled(!isOnline)
 
+        #if os(macOS)
+        ShowInPlaylistsButton(song: song)
+        #endif
+
         if let action = onRemoveFromPlaylist {
             Divider()
             Button(role: .destructive, action: action) {
