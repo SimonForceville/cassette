@@ -204,6 +204,7 @@ private struct CacheSettingsTab: View {
 private struct IntegrationsSettingsTab: View {
     @State private var showListenBrainz = false
     @State private var showProviders = false
+    @State private var showLibraryAgent = false
     @AppStorage(MoodPreferences.enabledKey) private var moodPlaylistsEnabled = true
 
     var body: some View {
@@ -220,6 +221,19 @@ private struct IntegrationsSettingsTab: View {
                 Button { showListenBrainz = true } label: {
                     HStack {
                         Label("ListenBrainz", systemImage: "link.circle")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Button { showLibraryAgent = true } label: {
+                    HStack {
+                        Label("Library Agent", systemImage: "wand.and.sparkles")
                             .foregroundStyle(.primary)
                         Spacer()
                         Image(systemName: "chevron.right")
@@ -249,6 +263,10 @@ private struct IntegrationsSettingsTab: View {
         .sheet(isPresented: $showListenBrainz) {
             ListenBrainzSettingsView()
                 .frame(minWidth: 400, minHeight: 300)
+        }
+        .sheet(isPresented: $showLibraryAgent) {
+            LibraryAgentSettingsView()
+                .frame(minWidth: 420, minHeight: 360)
         }
         .sheet(isPresented: $showProviders) {
             ExternalProvidersSettingsView()
