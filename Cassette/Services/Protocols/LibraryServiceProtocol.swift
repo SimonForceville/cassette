@@ -82,6 +82,9 @@ protocol LibraryServiceProtocol: AnyObject, Sendable {
     /// Network/auth errors are logged at debug level.
     func scrobble(songId: String, submission: Bool) async
 
+    /// Sets the user's rating of a song on the server: 1...5, or 0 to clear it (Subsonic `setRating`).
+    func setRating(songId: String, rating: Int) async throws
+
     /// Reports the current track state and position to servers advertising OpenSubsonic's
     /// `playbackReport` extension. This is best effort and never interrupts playback.
     func reportPlayback(songId: String, positionMs: Int, state: PlaybackReportState) async
@@ -173,6 +176,9 @@ extension LibraryServiceProtocol {
 
     /// Default no-op: a conformer with no scope to cache has nothing to drop.
     func reloadMusicFolderScope() async {}
+
+    /// Default no-op keeps lightweight offline/test conformers source-compatible.
+    func setRating(songId: String, rating: Int) async throws {}
 
     /// Default no-op keeps lightweight offline/test conformers source-compatible.
     func reportPlayback(songId: String, positionMs: Int, state: PlaybackReportState) async {}

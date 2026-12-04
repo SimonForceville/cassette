@@ -25,6 +25,10 @@ struct SongRow: View {
     var isDownloading: Bool = false
     var onRemoveFromPlaylist: (() -> Void)? = nil
     var onAddToPlaylist: ((DisplayableSong) -> Void)? = nil
+    #if os(macOS)
+    /// The Songs table's optional columns; nil everywhere else.
+    var columns: SongRowColumns? = nil
+    #endif
 
     @Environment(\.appContainer) private var container
     @Environment(ArtworkImageCache.self) private var artworkImageCache
@@ -51,6 +55,14 @@ struct SongRow: View {
         self.onRemoveFromPlaylist = onRemoveFromPlaylist
         self.onAddToPlaylist = onAddToPlaylist
     }
+
+    #if os(macOS)
+    /// A row of the Songs table, with its optional columns.
+    init(song: DisplayableSong, index: Int, isFavorite: Bool, columns: SongRowColumns, onDownload: (() -> Void)?, onRemoveDownload: (() -> Void)?, isDownloading: Bool) {
+        self.init(song: song, index: index, showCoverArt: true, isFavorite: isFavorite, onDownload: onDownload, onRemoveDownload: onRemoveDownload, isDownloading: isDownloading)
+        self.columns = columns
+    }
+    #endif
 
     private var isCurrentTrack: Bool { container?.playerState.currentTrack?.id == song.id }
     private var isPlaying: Bool { container?.playerState.playbackState == .playing }
@@ -134,6 +146,12 @@ struct SongRow: View {
 
             Spacer(minLength: 0)
 
+            #if os(macOS)
+            if let columns {
+                SongColumnCells(columns: columns, isHovered: isHovered)
+            }
+            #endif
+
             HStack(spacing: CassetteSpacing.s) {
                 if song.isDownloaded {
                     Image(systemName: "arrow.down.circle.fill")
@@ -156,6 +174,9 @@ struct SongRow: View {
                         .monospacedDigit()
                 }
             }
+            #if os(macOS)
+            .frame(width: columns == nil ? nil : SongTableLayout.trailingWidth, alignment: .trailing)
+            #endif
         }
         .padding(.vertical, CassetteSpacing.s)
         #if os(macOS)

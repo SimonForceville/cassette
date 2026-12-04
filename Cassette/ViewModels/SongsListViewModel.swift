@@ -14,6 +14,8 @@ final class SongsListViewModel {
     /// The sorted, display-ready list — from the cache at once when there is one, else the first page,
     /// then the whole library once loading finishes (and again when the sort changes).
     private(set) var displaySongs: [DisplayableSong] = []
+    /// The table's optional-column values, aligned with `displaySongs`.
+    private(set) var displayColumns: [SongColumnValues] = []
     /// First row index for each title initial, for the A–Z jump bar. Built off-main with
     /// `displaySongs`: deriving it in the view meant a pass over the whole library on every render.
     private(set) var titleLetterIndex: [String: Int] = [:]
@@ -44,11 +46,13 @@ final class SongsListViewModel {
     /// Which cached list `rawSongs` is, or nil while it is a partial or uncached one.
     private var rawKey: SongsCacheKey?
     private var rawGeneration: Int?
+    /// Title-order positions of `rawSongs` for the copy `generation`, reused by every re-sort.
+    private var titleRanks: (generation: Int, ranks: [Int])?
     /// Identifies the latest `load`; an older one that wakes up after an `await` bails out.
     private var loadGeneration = 0
     /// Identifies the latest display computation, for the same reason.
     private var displaySerial = 0
-    private var currentSort: SongSort = .title
+    private var currentSort: SongTableSort = .title
     private let libraryService: any LibraryServiceProtocol
     private let downloadService: any DownloadServiceProtocol
     private let toastService: ToastService
@@ -88,7 +92,7 @@ final class SongsListViewModel {
     ///    is silent and swaps in atomically at the end.
     ///
     /// A failed refresh never replaces a cached list with a partial one.
-    func load(sort: SongSort, force: Bool = false) async {
+    func load(sort: SongTableSort, force: Bool = false) async {
         currentSort = sort
         loadGeneration += 1
         let generation = loadGeneration
@@ -153,10 +157,33 @@ final class SongsListViewModel {
     }
 
     /// Re-sorts the already-loaded songs (no network) when the user changes the sort.
-    func changeSort(_ sort: SongSort) async {
+    func changeSort(_ sort: SongTableSort) async {
         guard sort != currentSort else { return }
         currentSort = sort
         await recomputeDisplay()
+    }
+
+    // MARK: - Rating
+
+    /// Sets a song's rating (0 clears it) on the server — the library owns ratings — showing it
+    /// at once and putting the old value back if the server refuses. The list is not re-sorted,
+    /// so the row stays under the pointer.
+    func setRating(_ rating: Int, at index: Int) async {
+        guard displaySongs.indices.contains(index), displayColumns.indices.contains(index) else { return }
+        let songId = displaySongs[index].id
+        let previous = displayColumns[index].rating
+        guard rating != previous else { return }
+        displayColumns[index].rating = rating
+        do {
+            try await libraryService.setRating(songId: songId, rating: rating)
+            if let key = rawKey { cache.recordRating(rating, songId: songId, for: key) }
+        } catch {
+            Logger.library.error("Setting rating of '\(songId, privacy: .public)' failed: \(error, privacy: .public)")
+            if displaySongs.indices.contains(index), displaySongs[index].id == songId {
+                displayColumns[index].rating = previous
+            }
+            toastService.showError(String(localized: "Couldn't save the rating"))
+        }
     }
 
     // MARK: - Download all
@@ -247,13 +274,18 @@ final class SongsListViewModel {
         let sort = currentSort
         let key = rawKey
         let generation = rawGeneration
+        let ratings = key.map { cache.ratings(for: $0) } ?? [:]
         if let key, let generation, let cached = cache.display(for: key, sort: sort, generation: generation) {
             publish(cached)
             return
         }
+        let ranks = titleRanks?.generation == generation && generation != nil ? titleRanks?.ranks : nil
+        let started = ContinuousClock.now
         let display = await Task.detached(priority: .userInitiated) {
-            SongsDisplay.make(from: raw, sort: sort)
+            SongsDisplay.make(from: raw, sort: sort, ratings: ratings, titleRanks: ranks)
         }.value
+        Logger.library.info("All Songs: ordered \(raw.count, privacy: .public) songs by \(sort.rawValue, privacy: .public) in \((ContinuousClock.now - started).formatted(.units(allowed: [.milliseconds])), privacy: .public)")
+        if let generation, let ranks = display.ranks { titleRanks = (generation, ranks) }
         // A newer recompute (a sort change mid-load, say) owns the screen.
         guard serial == displaySerial else { return }
         if let key, let generation {
@@ -265,8 +297,14 @@ final class SongsListViewModel {
     /// Swaps the list in, but only when it differs: an unchanged refresh must not re-render a
     /// huge list or discard the user's selection.
     private func publish(_ display: SongsDisplay) {
-        guard display.songs != displaySongs else { return }
+        guard display.songs != displaySongs || display.columns != displayColumns else { return }
+        if display.songs == displaySongs {
+            // Same rows, new values (plays, ratings): no need to drop the selection.
+            displayColumns = display.columns
+            return
+        }
         displaySongs = display.songs
+        displayColumns = display.columns
         titleLetterIndex = display.letterIndex
         listRevision += 1
     }
