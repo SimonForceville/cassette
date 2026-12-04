@@ -82,7 +82,10 @@ struct PlaylistUndoTests {
         let manager = makeManager()
         var changedPlaylists: [String] = []
         let observer = NotificationCenter.default.addObserver(forName: .cassettePlaylistContentsChanged, object: nil, queue: nil) { note in
-            if let id = note.userInfo?["playlistId"] as? String { MainActor.assumeIsolated { changedPlaylists.append(id) } }
+            // Other suites post the same app-wide notification while this one runs: count only this test's playlist.
+            if let id = note.userInfo?["playlistId"] as? String, id == "undo-add" {
+                MainActor.assumeIsolated { changedPlaylists.append(id) }
+            }
         }
         defer { NotificationCenter.default.removeObserver(observer) }
 
