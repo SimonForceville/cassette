@@ -41,5 +41,6 @@ add each one or turn it down, and ask for 5 more.
 - The agent's owner must agree the two endpoints (`suggestions`, `feedback/added`) before merge.
 
 ## Next concrete step
-Send the agent's session the endpoint spec (kept in the private notes as
-`marley-suggestions-brief.md`); once it answers, test against the real agent before merging.
+The spec went to the agent's session on 2026-12-04, and it is building both endpoints. Once they are
+deployed, open a playlist in the app with the real agent set up, click Suggest New Adds, and check
+the panel, Add and turn-down before merging.
