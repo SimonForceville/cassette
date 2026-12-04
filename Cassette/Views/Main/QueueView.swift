@@ -326,6 +326,10 @@ private struct QueueRow: View {
             }
             .disabled(!isOnline)
 
+            #if os(macOS)
+            CreatePlaylistFromSongButton(song: song)
+            #endif
+
             Divider()
 
             Button {

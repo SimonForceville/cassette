@@ -50,6 +50,8 @@ final class AppContainer {
     let listenBrainzService: ListenBrainzService
     /// The optional self-hosted assistant that adds music and builds playlists (Settings › Integrations).
     let libraryAgentService: LibraryAgentService
+    /// Builds playlists from a song with the library agent. Owned here so a build outlives the menu that started it.
+    let playlistFromSong: PlaylistFromSongCoordinator
     let externalProvidersStore = ExternalProvidersStore()
     let externalArtworkCache = ExternalArtworkCache()
     let externalArtistImageResolver = ExternalArtistImageResolver()
@@ -134,6 +136,17 @@ final class AppContainer {
         pinService = pin
         let playlist = PlaylistService(serverService: server, modelContainer: modelContainer, downloadService: download, pages: pages)
         playlistService = playlist
+
+        let agent = libraryAgentService
+        let toast = toastService
+        playlistFromSong = PlaylistFromSongCoordinator(
+            agent: agent,
+            refreshPlaylists: { playlistId in
+                await playlist.invalidatePlaylistList()
+                postPlaylistContentsChanged(playlistId: playlistId)
+            },
+            report: { event in toast.show(event, agentName: agent.displayName) }
+        )
 
         guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
             fatalError("Documents directory unavailable — cannot initialise AppContainer")

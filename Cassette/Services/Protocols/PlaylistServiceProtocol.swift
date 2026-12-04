@@ -28,4 +28,11 @@ protocol PlaylistServiceProtocol: AnyObject, Sendable {
     /// client-side cover choice for this playlist; when false, the server delete keeps any local downloads (an
     /// intentional offline orphan). Local state is only touched after a confirmed server delete.
     func deletePlaylist(id: String, purgeDownloads: Bool) async throws
+    /// Drops the cached playlist list, so the next `listPlaylists()` asks the server. For a playlist made by
+    /// something other than this service (the library agent), which the cache cannot know about.
+    func invalidatePlaylistList() async
+}
+
+extension PlaylistServiceProtocol {
+    func invalidatePlaylistList() async {}
 }

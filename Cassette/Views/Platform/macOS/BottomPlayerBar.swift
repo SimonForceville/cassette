@@ -219,6 +219,7 @@ struct BottomPlayerBar: View {
             }
             .disabled(noTrack || container?.serverState.isOnline != true)
             if let track = currentTrack {
+                CreatePlaylistFromSongButton(song: track, showsIcon: false)
                 Divider()
                 SongShareButton(song: track, showsIcon: false)
             }

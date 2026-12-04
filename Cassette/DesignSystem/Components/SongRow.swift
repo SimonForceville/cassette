@@ -280,6 +280,8 @@ struct SongContextMenuItems: View {
         }
 
         #if os(macOS)
+        CreatePlaylistFromSongButton(song: song)
+
         let navigation = SongNavigation(push: pushHomeDestination)
         let canGoToArtist = showsGoToArtist && song.artistId != nil
         if canGoToArtist || song.albumId != nil {
