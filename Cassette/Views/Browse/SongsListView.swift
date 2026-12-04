@@ -14,8 +14,11 @@ import OSLog
 struct SongsListView: View {
     @Environment(\.appContainer) private var container
     @State private var viewModel: SongsListViewModel?
-    /// Persisted sort — Title by default, plus Artist / Recently Added / Release Date.
-    @AppStorage("cassette.songSort") private var songSort: SongSort = .title
+    /// Persisted ordering: any column of the table, either direction (Title A–Z by default). The
+    /// sort menu offers the four classic orderings of it.
+    @AppStorage("cassette.songTableSort") private var songSort: SongTableSort = .title
+    /// The table's optional columns (macOS), comma-separated.
+    @AppStorage("cassette.songColumns") private var songColumnsStored = SongColumn.encode(SongColumn.defaultVisible)
     @State private var showDownloadWarning = false
     /// Selected rows, as positions in `displaySongs` (macOS only; iOS lists are not selectable).
     @State private var selectedRows: Set<Int> = []
@@ -36,7 +39,10 @@ struct SongsListView: View {
         .navigationTitle("Songs")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                SongSortMenu(sort: $songSort)
+                SongSortMenu(sort: Binding(
+                    get: { songSort.menuSort ?? .title },
+                    set: { songSort = SongTableSort($0) }
+                ))
             }
         }
         .task(id: container?.serverState.libraryLoadKey) {
@@ -125,6 +131,23 @@ struct SongsListView: View {
                 // The rows' @Query is keyed on the server id, so they wait for the active server
                 // rather than being built against a placeholder that matches nothing.
                 if let serverId = container?.serverState.activeServer?.id {
+                    #if os(macOS)
+                    Section {
+                        SongsListRows(
+                            songs: songs,
+                            columnValues: vm.displayColumns,
+                            visibleColumns: visibleColumns,
+                            serverId: serverId,
+                            downloadingIds: vm.downloadingIds,
+                            onTap: { play(songs, at: $0) },
+                            onRate: { index, rating in Task { await vm.setRating(rating, at: index) } },
+                            onDownload: { id in Task { await vm.downloadSong(id: id) } },
+                            onRemoveDownload: { id in Task { await vm.removeDownload(id: id) } }
+                        )
+                    } header: {
+                        SongTableHeader(visible: visibleColumnsBinding, sort: $songSort)
+                    }
+                    #else
                     SongsListRows(
                         songs: songs,
                         serverId: serverId,
@@ -133,6 +156,7 @@ struct SongsListView: View {
                         onDownload: { id in Task { await vm.downloadSong(id: id) } },
                         onRemoveDownload: { id in Task { await vm.removeDownload(id: id) } }
                     )
+                    #endif
                 }
             }
             .listStyle(.plain)
@@ -280,6 +304,14 @@ struct SongsListView: View {
         .accessibilityLabel(vm.isDownloadingAll ? Text("Downloading all songs") : Text("Download all songs"))
     }
 
+    #if os(macOS)
+    private var visibleColumns: [SongColumn] { SongColumn.decode(songColumnsStored) }
+
+    private var visibleColumnsBinding: Binding<[SongColumn]> {
+        Binding(get: { visibleColumns }, set: { songColumnsStored = SongColumn.encode($0) })
+    }
+    #endif
+
     private func play(_ songs: [DisplayableSong], at index: Int) {
         Task {
             do {
@@ -299,6 +331,12 @@ struct SongsListView: View {
 /// list has nothing to filter on but the server.
 private struct SongsListRows: View {
     let songs: [DisplayableSong]
+    #if os(macOS)
+    /// Aligned with `songs`; may briefly lag it, so rows past its end show blank cells.
+    var columnValues: [SongColumnValues] = []
+    var visibleColumns: [SongColumn] = []
+    var onRate: (Int, Int) -> Void = { _, _ in }
+    #endif
     let downloadingIds: Set<String>
     let onTap: (Int) -> Void
     let onDownload: (String) -> Void
@@ -310,6 +348,25 @@ private struct SongsListRows: View {
     private var favoriteSongIds: Set<String> {
         Set(allFavorites.map(\.id))
     }
+
+    #if os(macOS)
+    init(
+        songs: [DisplayableSong],
+        columnValues: [SongColumnValues],
+        visibleColumns: [SongColumn],
+        serverId: UUID,
+        downloadingIds: Set<String>,
+        onTap: @escaping (Int) -> Void,
+        onRate: @escaping (Int, Int) -> Void,
+        onDownload: @escaping (String) -> Void,
+        onRemoveDownload: @escaping (String) -> Void
+    ) {
+        self.init(songs: songs, serverId: serverId, downloadingIds: downloadingIds, onTap: onTap, onDownload: onDownload, onRemoveDownload: onRemoveDownload)
+        self.columnValues = columnValues
+        self.visibleColumns = visibleColumns
+        self.onRate = onRate
+    }
+    #endif
 
     init(
         songs: [DisplayableSong],
@@ -340,15 +397,7 @@ private struct SongsListRows: View {
             let song = songs[index]
             let liveDownloaded = downloadedSongIds.contains(song.id)
             let isDownloading = downloadingIds.contains(song.id)
-            SongRow(
-                song: song.withDownloaded(liveDownloaded),
-                index: index + 1,
-                showCoverArt: true,
-                isFavorite: favoriteIds.contains("song:\(song.id)"),
-                onDownload: (liveDownloaded || isDownloading) ? nil : { onDownload(song.id) },
-                onRemoveDownload: liveDownloaded ? { onRemoveDownload(song.id) } : nil,
-                isDownloading: isDownloading
-            )
+            row(song: song, index: index, liveDownloaded: liveDownloaded, isDownloading: isDownloading, isFavorite: favoriteIds.contains("song:\(song.id)"))
             .selectableSongRowTaggedByForEach(index: index, song: song) { onTap(index) }
             .songSwipeActions(
                 song: song.withDownloaded(liveDownloaded),
@@ -358,5 +407,34 @@ private struct SongsListRows: View {
             // all of them up front instead of lazily, which a 100k+ song library does not survive.
             // The ForEach identity above is what `scrollTo` targets.
         }
+    }
+
+    @ViewBuilder
+    private func row(song: DisplayableSong, index: Int, liveDownloaded: Bool, isDownloading: Bool, isFavorite: Bool) -> some View {
+        #if os(macOS)
+        SongRow(
+            song: song.withDownloaded(liveDownloaded),
+            index: index + 1,
+            isFavorite: isFavorite,
+            columns: SongRowColumns(
+                visible: visibleColumns,
+                values: columnValues.indices.contains(index) ? columnValues[index] : .empty,
+                onRate: { onRate(index, $0) }
+            ),
+            onDownload: (liveDownloaded || isDownloading) ? nil : { onDownload(song.id) },
+            onRemoveDownload: liveDownloaded ? { onRemoveDownload(song.id) } : nil,
+            isDownloading: isDownloading
+        )
+        #else
+        SongRow(
+            song: song.withDownloaded(liveDownloaded),
+            index: index + 1,
+            showCoverArt: true,
+            isFavorite: isFavorite,
+            onDownload: (liveDownloaded || isDownloading) ? nil : { onDownload(song.id) },
+            onRemoveDownload: liveDownloaded ? { onRemoveDownload(song.id) } : nil,
+            isDownloading: isDownloading
+        )
+        #endif
     }
 }

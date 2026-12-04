@@ -315,6 +315,11 @@ actor LibraryService: LibraryServiceProtocol {
         }
     }
 
+    func setRating(songId: String, rating: Int) async throws {
+        try await client().setRating(id: songId, rating: max(0, min(5, rating)))
+        Logger.library.info("Rated '\(songId, privacy: .public)' \(rating)")
+    }
+
     func reportPlayback(songId: String, positionMs: Int, state: PlaybackReportState) async {
         do {
             let sonicClient = try await client()

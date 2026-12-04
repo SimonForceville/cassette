@@ -50,20 +50,25 @@ nonisolated struct SongsCacheKey: Hashable, Sendable {
 /// one ordering.
 nonisolated struct SongsDisplay: Sendable {
     let songs: [DisplayableSong]
+    /// The table's optional-column values, one per entry of `songs`.
+    var columns: [SongColumnValues]
     /// First row index for each title initial.
     let letterIndex: [String: Int]
 
-    static let empty = SongsDisplay(songs: [], letterIndex: [:])
+    static let empty = SongsDisplay(songs: [], columns: [], letterIndex: [:])
 
-    /// Sorts and maps `raw`. Pure, so callers run it off the main actor.
-    static func make(from raw: [Song], sort: SongSort) -> SongsDisplay {
-        let songs = sort.sorted(raw).map { DisplayableSong(from: $0) }
+    /// Sorts and maps `raw`, applying ratings set from this app that the copy predates. Pure, so
+    /// callers run it off the main actor.
+    static func make(from raw: [Song], sort: SongTableSort, ratings: [String: Int] = [:]) -> SongsDisplay {
+        let values = raw.map { SongColumnValues(song: $0, ratingOverride: ratings[$0.id]) }
+        let ordered = sort.sorted(raw, values: values)
+        let songs = ordered.map { DisplayableSong(from: $0.0) }
         var letterIndex: [String: Int] = [:]
         for (index, song) in songs.enumerated() {
             let letter = alphabetFirstLetter(of: song.title)
             if letterIndex[letter] == nil { letterIndex[letter] = index }
         }
-        return SongsDisplay(songs: songs, letterIndex: letterIndex)
+        return SongsDisplay(songs: songs, columns: ordered.map(\.1), letterIndex: letterIndex)
     }
 }
 
@@ -81,6 +86,8 @@ final class SongsLibraryCache {
     /// A cached list.
     struct Entry: Sendable {
         let songs: [Song]
+        /// Ratings set from this app that `songs` does not reflect yet, by song id.
+        var ratings: [String: Int] = [:]
         let refreshedAt: Date
         /// True when the server had more songs than the loader's safety cap.
         let didTruncate: Bool
@@ -101,6 +108,8 @@ final class SongsLibraryCache {
         var refreshedAt: Date
         var didTruncate: Bool
         var songs: [Song]
+        /// Optional, so snapshots written before ratings could be set still decode.
+        var ratings: [String: Int]?
     }
 
     let freshness: TimeInterval
@@ -109,7 +118,7 @@ final class SongsLibraryCache {
     private var entries: [SongsCacheKey: Entry] = [:]
     /// Most recently used last.
     private var recency: [SongsCacheKey] = []
-    private var displays: [SongsCacheKey: [SongSort: SongsDisplay]] = [:]
+    private var displays: [SongsCacheKey: [SongTableSort: SongsDisplay]] = [:]
     private var writes: [SongsCacheKey: Task<Void, Never>] = [:]
     private var nextGeneration = 0
 
@@ -152,6 +161,7 @@ final class SongsLibraryCache {
         guard let snapshot else { return nil }
         return insert(
             songs: snapshot.songs,
+            ratings: snapshot.ratings ?? [:],
             refreshedAt: snapshot.refreshedAt,
             didTruncate: snapshot.didTruncate,
             for: key
@@ -166,9 +176,14 @@ final class SongsLibraryCache {
     }
 
     /// The display already built for `entry` in `sort`, if any.
-    func display(for key: SongsCacheKey, sort: SongSort, generation: Int) -> SongsDisplay? {
+    func display(for key: SongsCacheKey, sort: SongTableSort, generation: Int) -> SongsDisplay? {
         guard entries[key]?.generation == generation else { return nil }
         return displays[key]?[sort]
+    }
+
+    /// Ratings set from this app that the cached copy for `key` does not reflect yet.
+    func ratings(for key: SongsCacheKey) -> [String: Int] {
+        entries[key]?.ratings ?? [:]
     }
 
     // MARK: - Writing
@@ -177,15 +192,41 @@ final class SongsLibraryCache {
     /// displays off its `generation`.
     @discardableResult
     func store(songs: [Song], didTruncate: Bool, for key: SongsCacheKey) -> Entry {
-        let entry = insert(songs: songs, refreshedAt: now(), didTruncate: didTruncate, for: key)
+        // A rating set here is kept until the server's copy agrees with it.
+        var ratings = entries[key]?.ratings ?? [:]
+        if !ratings.isEmpty {
+            for song in songs where ratings[song.id] == (song.userRating ?? 0) {
+                ratings[song.id] = nil
+            }
+        }
+        let entry = insert(songs: songs, ratings: ratings, refreshedAt: now(), didTruncate: didTruncate, for: key)
         persist(entry, for: key)
         return entry
     }
 
     /// Keeps the display built for `generation`; ignored if that copy has since been replaced.
-    func storeDisplay(_ display: SongsDisplay, for key: SongsCacheKey, sort: SongSort, generation: Int) {
+    func storeDisplay(_ display: SongsDisplay, for key: SongsCacheKey, sort: SongTableSort, generation: Int) {
         guard entries[key]?.generation == generation else { return }
         displays[key, default: [:]][sort] = display
+    }
+
+    /// Records a rating set from this app: patched into every display already built (no re-sort)
+    /// and into the snapshot, so it shows on the next visit and after a relaunch before the
+    /// server's copy is fetched again.
+    func recordRating(_ rating: Int, songId: String, for key: SongsCacheKey) {
+        guard var entry = entries[key] else { return }
+        entry.ratings[songId] = rating
+        entries[key] = entry
+        if var byKey = displays[key] {
+            for (sort, var display) in byKey {
+                for index in display.songs.indices where display.songs[index].id == songId {
+                    display.columns[index].rating = rating
+                }
+                byKey[sort] = display
+            }
+            displays[key] = byKey
+        }
+        persist(entry, for: key)
     }
 
     // MARK: - Invalidation
@@ -221,9 +262,9 @@ final class SongsLibraryCache {
 
     // MARK: - Internals
 
-    private func insert(songs: [Song], refreshedAt: Date, didTruncate: Bool, for key: SongsCacheKey) -> Entry {
+    private func insert(songs: [Song], ratings: [String: Int] = [:], refreshedAt: Date, didTruncate: Bool, for key: SongsCacheKey) -> Entry {
         nextGeneration += 1
-        let entry = Entry(songs: songs, refreshedAt: refreshedAt, didTruncate: didTruncate, generation: nextGeneration)
+        let entry = Entry(songs: songs, ratings: ratings, refreshedAt: refreshedAt, didTruncate: didTruncate, generation: nextGeneration)
         entries[key] = entry
         displays[key] = nil
         touch(key)
@@ -254,7 +295,8 @@ final class SongsLibraryCache {
             fingerprint: key.fingerprint,
             refreshedAt: entry.refreshedAt,
             didTruncate: entry.didTruncate,
-            songs: entry.songs
+            songs: entry.songs,
+            ratings: entry.ratings.isEmpty ? nil : entry.ratings
         )
         writes[key] = Task.detached(priority: .utility) {
             await previous?.value
