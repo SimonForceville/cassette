@@ -268,6 +268,8 @@ nonisolated struct SongColumnValues: Hashable, Sendable {
     /// sorts last instead of first.
     var albumSortKey: String { album.hasPrefix("[Unknown") ? "" : album }
     let genre: String
+    /// Every genre of the song, for the column browser (`genre` is these, joined).
+    let genres: [String]
     /// Plain mood tags, comma-separated; the prefixed energy/valence buckets are split out.
     let mood: String
     let energy: SongLevel
@@ -287,8 +289,10 @@ nonisolated struct SongColumnValues: Hashable, Sendable {
         year = (song?.year).flatMap { $0 > 0 ? $0 : nil }
         bpm = (song?.bpm).flatMap { $0 > 0 ? $0 : nil }
         album = song?.album ?? ""
-        let genres = song?.genres?.map(\.name).filter { !$0.isEmpty } ?? []
-        genre = genres.isEmpty ? (song?.genre ?? "") : genres.joined(separator: ", ")
+        let tagged = song?.genres?.map(\.name).filter { !$0.isEmpty } ?? []
+        let genres = tagged.isEmpty ? [song?.genre ?? ""].filter { !$0.isEmpty } : tagged
+        self.genres = genres
+        genre = genres.joined(separator: ", ")
 
         var plain: [String] = []
         var energy = SongLevel.none

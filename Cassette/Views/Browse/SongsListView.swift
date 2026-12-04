@@ -19,6 +19,8 @@ struct SongsListView: View {
     @AppStorage("cassette.songTableSort") private var songSort: SongTableSort = .title
     /// The table's optional columns (macOS), comma-separated.
     @AppStorage("cassette.songColumns") private var songColumnsStored = SongColumn.encode(SongColumn.defaultVisible)
+    /// Genre / Artist / Album browser above the table (macOS).
+    @AppStorage("cassette.songBrowserVisible") private var showsBrowser = false
     @State private var showDownloadWarning = false
     /// Selected rows, as positions in `displaySongs` (macOS only; iOS lists are not selectable).
     @State private var selectedRows: Set<Int> = []
@@ -38,6 +40,15 @@ struct SongsListView: View {
         #endif
         .navigationTitle("Songs")
         .toolbar {
+            #if os(macOS)
+            ToolbarItem(placement: .primaryAction) {
+                Toggle(isOn: $showsBrowser) {
+                    Label("Column Browser", systemImage: "rectangle.split.3x1")
+                }
+                .help(Text("Browse by genre, artist and album (⌘B)"))
+                .keyboardShortcut("b", modifiers: .command)
+            }
+            #endif
             ToolbarItem(placement: .primaryAction) {
                 SongSortMenu(sort: Binding(
                     get: { songSort.menuSort ?? .title },
@@ -56,12 +67,20 @@ struct SongsListView: View {
                     cache: container.songsLibraryCache
                 )
             }
+            #if os(macOS)
+            await viewModel?.setBrowserVisible(showsBrowser)
+            #endif
             guard container.serverState.isOnline else { return }
             await viewModel?.load(sort: songSort)
         }
         .onChange(of: songSort) { _, newSort in
             Task { await viewModel?.changeSort(newSort) }
         }
+        #if os(macOS)
+        .onChange(of: showsBrowser) { _, visible in
+            Task { await viewModel?.setBrowserVisible(visible) }
+        }
+        #endif
     }
 
     @ViewBuilder
@@ -88,7 +107,22 @@ struct SongsListView: View {
                 subtitle: "Your library appears to be empty."
             )
         } else {
+            #if os(macOS)
+            VStack(spacing: 0) {
+                if showsBrowser {
+                    SongBrowserView(
+                        columns: vm.browser,
+                        selection: vm.browserSelection,
+                        onSelect: { selection in Task { await vm.selectInBrowser(selection) } }
+                    )
+                    .frame(height: 200)
+                    Divider()
+                }
+                songList(vm)
+            }
+            #else
             songList(vm)
+            #endif
         }
     }
 

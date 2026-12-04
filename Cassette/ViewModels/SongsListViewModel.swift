@@ -19,6 +19,11 @@ final class SongsListViewModel {
     /// First row index for each title initial, for the A–Z jump bar. Built off-main with
     /// `displaySongs`: deriving it in the view meant a pass over the whole library on every render.
     private(set) var titleLetterIndex: [String: Int] = [:]
+    /// The column browser's picks (macOS) and the columns it shows for them.
+    private(set) var browserSelection: SongBrowserSelection = .all
+    private(set) var browser: SongBrowserColumns = .empty
+    /// Whether the browser is on screen; while it is not, the table shows every song.
+    private(set) var isBrowserVisible = false
     /// Live count while paging, for the progress indicator.
     private(set) var loadedCount = 0
     /// True while pages are still being fetched.
@@ -41,6 +46,12 @@ final class SongsListViewModel {
     /// Bumped whenever `displaySongs` is replaced by a different list, so the view can drop a
     /// selection that was made in positions that no longer mean the same songs.
     private(set) var listRevision = 0
+
+    /// The whole ordered list; `displaySongs` is it, or the browser's part of it.
+    private var fullDisplay: SongsDisplay = .empty
+    /// For a filtered table: each shown row's position in `fullDisplay`.
+    private var shownRows: [Int]?
+    private var browserSerial = 0
 
     private var rawSongs: [Song] = []
     /// Which cached list `rawSongs` is, or nil while it is a partial or uncached one.
@@ -174,6 +185,7 @@ final class SongsListViewModel {
         let previous = displayColumns[index].rating
         guard rating != previous else { return }
         displayColumns[index].rating = rating
+        patchFull(index: index, songId: songId, rating: rating)
         do {
             try await libraryService.setRating(songId: songId, rating: rating)
             if let key = rawKey { cache.recordRating(rating, songId: songId, for: key) }
@@ -181,9 +193,17 @@ final class SongsListViewModel {
             Logger.library.error("Setting rating of '\(songId, privacy: .public)' failed: \(error, privacy: .public)")
             if displaySongs.indices.contains(index), displaySongs[index].id == songId {
                 displayColumns[index].rating = previous
+                patchFull(index: index, songId: songId, rating: previous)
             }
             toastService.showError(String(localized: "Couldn't save the rating"))
         }
+    }
+
+    /// Mirrors a rating change of shown row `index` into the whole list behind a filtered table.
+    private func patchFull(index: Int, songId: String, rating: Int) {
+        let fullIndex = shownRows.map { $0.indices.contains(index) ? $0[index] : -1 } ?? index
+        guard fullDisplay.songs.indices.contains(fullIndex), fullDisplay.songs[fullIndex].id == songId else { return }
+        fullDisplay.columns[fullIndex].rating = rating
     }
 
     // MARK: - Download all
@@ -262,7 +282,9 @@ final class SongsListViewModel {
         didTruncate = false
         loadedCount = 0
         displaySerial += 1
-        publish(.empty)
+        browser = .empty
+        fullDisplay = .empty
+        show(.empty, rows: nil)
     }
 
     /// Builds the display for `rawSongs` in the current sort — reusing the cache's copy when it
@@ -294,9 +316,20 @@ final class SongsListViewModel {
         publish(display)
     }
 
+    /// Takes a new ordered list: shown as is, or through the column browser when it is on screen.
+    private func publish(_ display: SongsDisplay) {
+        fullDisplay = display
+        if isBrowserVisible {
+            Task { await refreshBrowser() }
+        } else {
+            show(display, rows: nil)
+        }
+    }
+
     /// Swaps the list in, but only when it differs: an unchanged refresh must not re-render a
     /// huge list or discard the user's selection.
-    private func publish(_ display: SongsDisplay) {
+    private func show(_ display: SongsDisplay, rows: [Int]?) {
+        shownRows = rows
         guard display.songs != displaySongs || display.columns != displayColumns else { return }
         if display.songs == displaySongs {
             // Same rows, new values (plays, ratings): no need to drop the selection.
@@ -307,6 +340,68 @@ final class SongsListViewModel {
         displayColumns = display.columns
         titleLetterIndex = display.letterIndex
         listRevision += 1
+    }
+
+    // MARK: - Column browser
+
+    /// Shows or hides the browser. Hiding it shows every song again (its picks are kept for
+    /// when it comes back).
+    func setBrowserVisible(_ visible: Bool) async {
+        guard visible != isBrowserVisible else { return }
+        isBrowserVisible = visible
+        await refreshBrowser()
+    }
+
+    func selectInBrowser(_ selection: SongBrowserSelection) async {
+        guard selection != browserSelection else { return }
+        browserSelection = selection
+        await refreshBrowser()
+    }
+
+    /// Rebuilds the browser's columns off the main actor and filters the table to its picks.
+    private func refreshBrowser() async {
+        browserSerial += 1
+        let serial = browserSerial
+        guard isBrowserVisible else {
+            browser = .empty
+            show(fullDisplay, rows: nil)
+            return
+        }
+        let full = fullDisplay
+        var selection = browserSelection
+        var columns = await Task.detached(priority: .userInitiated) {
+            SongBrowserColumns.make(songs: full.songs, columns: full.columns, selection: selection)
+        }.value
+        guard serial == browserSerial else { return }
+        // A pick the library no longer has (a refresh removed it) falls back to All.
+        let stale = (selection.genre.map { g in !columns.genres.contains { $0.id == g } } ?? false)
+            || (selection.artist.map { a in !columns.artists.contains { $0.id == a } } ?? false)
+            || (selection.album.map { a in !columns.albums.contains { $0.id == a } } ?? false)
+        if stale {
+            selection = .all
+            browserSelection = .all
+            columns = await Task.detached(priority: .userInitiated) {
+                SongBrowserColumns.make(songs: full.songs, columns: full.columns, selection: .all)
+            }.value
+            guard serial == browserSerial else { return }
+        }
+        browser = columns
+        if selection.isAll {
+            show(full, rows: nil)
+        } else {
+            show(Self.subset(of: full, rows: columns.keptRows), rows: columns.keptRows)
+        }
+    }
+
+    /// The rows `rows` of `display`, with A–Z targets of their own.
+    private static func subset(of display: SongsDisplay, rows: [Int]) -> SongsDisplay {
+        let songs = rows.map { display.songs[$0] }
+        var letterIndex: [String: Int] = [:]
+        for (index, song) in songs.enumerated() {
+            let letter = alphabetFirstLetter(of: song.title)
+            if letterIndex[letter] == nil { letterIndex[letter] = index }
+        }
+        return SongsDisplay(songs: songs, columns: rows.map { display.columns[$0] }, letterIndex: letterIndex)
     }
 
     // MARK: - Paging
