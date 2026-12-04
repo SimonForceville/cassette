@@ -227,8 +227,13 @@ actor PlayerService: PlayerServiceProtocol {
 
     // MARK: - Play
 
+    /// A play call that names no source: replaces the queue and clears the playback source.
     func play(tracks: [DisplayableSong], startIndex: Int) async throws {
-        try await play(tracks: tracks, startIndex: startIndex, markShuffled: false)
+        try await play(tracks: tracks, startIndex: startIndex, markShuffled: false, sourceChange: .set(nil))
+    }
+
+    func play(tracks: [DisplayableSong], startIndex: Int, source: PlaybackSource?) async throws {
+        try await play(tracks: tracks, startIndex: startIndex, markShuffled: false, sourceChange: .set(source))
     }
 
     /// Plays `tracks` shuffled and marks the session shuffled in one step, so the queue toggle
@@ -238,12 +243,18 @@ actor PlayerService: PlayerServiceProtocol {
     /// session's shuffle state untouched, and `originalQueueOrder` is only ever consistent with the
     /// live queue once playback has actually taken it.
     func playShuffled(tracks: [DisplayableSong]) async throws {
+        try await playShuffled(tracks: tracks, source: nil)
+    }
+
+    func playShuffled(tracks: [DisplayableSong], source: PlaybackSource?) async throws {
         guard !tracks.isEmpty else { return }
-        try await play(tracks: tracks.shuffled(), startIndex: 0, markShuffled: true)
+        try await play(tracks: tracks.shuffled(), startIndex: 0, markShuffled: true, sourceChange: .set(source))
         originalQueueOrder = tracks
     }
 
-    private func play(tracks: [DisplayableSong], startIndex: Int, markShuffled: Bool) async throws {
+    /// `sourceChange` is explicit on every internal path: a skip or a restart of the same queue passes
+    /// `.keep`, everything that replaces the queue passes `.set`, so none can forget it.
+    private func play(tracks: [DisplayableSong], startIndex: Int, markShuffled: Bool, sourceChange: PlaybackSourceChange) async throws {
         guard tracks.indices.contains(startIndex) else { return }
 
         // Resolve the target server BEFORE mutating any queue/shuffle state, so an early failure
@@ -279,6 +290,7 @@ actor PlayerService: PlayerServiceProtocol {
             state.queue = tracks
             state.currentIndex = startIndex
             state.currentRadio = nil
+            state.apply(sourceChange)
             state.playbackState = .loading
         }
 
@@ -513,6 +525,7 @@ actor PlayerService: PlayerServiceProtocol {
             state.currentRadio = station
             state.isSmartShuffleActive = false
             state.originalQueueEndIndex = nil
+            state.apply(.set(nil))
             state.playbackState = .loading
             state.position = 0
             state.duration = 0
@@ -639,6 +652,7 @@ actor PlayerService: PlayerServiceProtocol {
         let isShuffled: Bool
         let originalQueueOrder: [DisplayableSong]?
         let originalQueueEndIndex: Int?
+        let playbackSource: PlaybackSource?
     }
 
     func playSmartShuffle() async throws {
@@ -664,7 +678,8 @@ actor PlayerService: PlayerServiceProtocol {
                 wasPlaying: state.playbackState == .playing,
                 isShuffled: state.isShuffled,
                 originalQueueOrder: queueOrderBeforeSmartShuffle,
-                originalQueueEndIndex: state.originalQueueEndIndex
+                originalQueueEndIndex: state.originalQueueEndIndex,
+                playbackSource: state.playbackSource
             )
         }
 
@@ -735,6 +750,7 @@ actor PlayerService: PlayerServiceProtocol {
             state.isShuffled = snapshot.isShuffled
             state.originalQueueEndIndex = snapshot.originalQueueEndIndex
             state.isSmartShuffleActive = false
+            state.apply(.set(snapshot.playbackSource))
         }
         await saveSession()
         Logger.player.info("Left Smart Shuffle — restored \(snapshot.queue.count, privacy: .public) tracks at index \(snapshot.currentIndex, privacy: .public), pos=\(snapshot.position, format: .fixed(precision: 1))s, wasPlaying=\(snapshot.wasPlaying, privacy: .public)")
@@ -1070,7 +1086,7 @@ actor PlayerService: PlayerServiceProtocol {
             let queue = await MainActor.run { state.queue }
             if !queue.isEmpty {
                 AudioSessionLog.log("[CMD] resume path=end-of-queue → play(tracks:) from track 0 origin=\(PlaybackCommandOrigin.current.rawValue)")
-                try? await play(tracks: queue, startIndex: 0)
+                try? await play(tracks: queue, startIndex: 0, markShuffled: false, sourceChange: .keep)
                 return
             }
         }
@@ -1181,6 +1197,7 @@ actor PlayerService: PlayerServiceProtocol {
             state.currentRadio = nil
             state.isSmartShuffleActive = false
             state.originalQueueEndIndex = nil
+            state.apply(.set(nil))
             state.queue = []
             state.position = 0
             state.duration = 0
@@ -1232,10 +1249,10 @@ actor PlayerService: PlayerServiceProtocol {
         if nextIndex < queue.count {
             let next = queue[nextIndex]
             Logger.player.info("[TRANSITION] skipToNext → track id=\(next.id, privacy: .public) title=\(next.title, privacy: .public)")
-            try await play(tracks: queue, startIndex: nextIndex)
+            try await play(tracks: queue, startIndex: nextIndex, markShuffled: false, sourceChange: .keep)
         } else if repeatMode == .all {
             Logger.player.info("[TRANSITION] skipToNext → wrap-around (repeatAll), restarting queue from index 0")
-            try await play(tracks: queue, startIndex: 0)
+            try await play(tracks: queue, startIndex: 0, markShuffled: false, sourceChange: .keep)
         } else {
             await pauseAtEndOfQueue()
         }
@@ -1254,7 +1271,7 @@ actor PlayerService: PlayerServiceProtocol {
         if position >= 3 || currentIndex == 0 {
             await seek(to: 0)
         } else {
-            try await play(tracks: queue, startIndex: currentIndex - 1)
+            try await play(tracks: queue, startIndex: currentIndex - 1, markShuffled: false, sourceChange: .keep)
         }
     }
 
@@ -1581,6 +1598,7 @@ actor PlayerService: PlayerServiceProtocol {
             state.currentIndex = data.currentIndex
             state.currentTrack = track
             state.currentRadio = nil
+            state.apply(.set(nil))
             state.position = data.currentPosition
             state.duration = data.currentTrackDuration
             state.repeatMode = data.repeatMode

@@ -38,7 +38,8 @@ struct PlaylistDetailMacOS: View {
                 downloadService: c.downloadService,
                 playlistService: c.playlistService,
                 toastService: c.toastService,
-                serverState: c.serverState
+                serverState: c.serverState,
+                badMatchReporter: c.libraryAgentService
             )
         }
     }
@@ -126,6 +127,8 @@ struct PlaylistDetailMacOS: View {
 
     private func playlistContent(_ vm: PlaylistDetailViewModel) -> some View {
         let songs = vm.songs
+        // What the player records as the queue's origin when something plays from this page.
+        let source = PlaybackSource.playlist(id: playlistId, name: vm.name.isEmpty ? name : vm.name)
         return VStack(spacing: 0) {
             DetailHeroView(
                 coverArtId: vm.coverArtId ?? coverArtId,
@@ -133,11 +136,11 @@ struct PlaylistDetailMacOS: View {
                 primaryLine: vm.owner,
                 secondaryLine: songs.isEmpty ? nil : String(localized: "\(songs.count) tracks"),
                 primaryAction: {
-                    Task { try? await container?.playerService.play(tracks: songs, startIndex: 0) }
+                    Task { try? await container?.playerService.play(tracks: songs, startIndex: 0, source: source) }
                 },
                 secondaryAction: {
                     Task {
-                        try? await container?.playerService.playShuffled(tracks: songs)
+                        try? await container?.playerService.playShuffled(tracks: songs, source: source)
                     }
                 }
             )
@@ -165,7 +168,7 @@ struct PlaylistDetailMacOS: View {
                         serverId: serverId,
                         downloadingIds: vm.downloadingIds,
                         onTap: { index in
-                            Task { try? await container?.playerService.play(tracks: songs, startIndex: index) }
+                            Task { try? await container?.playerService.play(tracks: songs, startIndex: index, source: source) }
                         },
                         onDownload: (vm.isOffline || vm.isDownloadingPlaylist) ? nil : { songId in
                             Task { await vm.downloadSong(id: songId) }
@@ -201,8 +204,9 @@ struct PlaylistDetailMacOS: View {
             .songListSelection(
                 songs: songs,
                 selection: $selectedRows,
+                playbackSource: source,
                 onPlay: { index in
-                    Task { try? await container?.playerService.play(tracks: songs, startIndex: index) }
+                    Task { try? await container?.playerService.play(tracks: songs, startIndex: index, source: source) }
                 },
                 onRemove: vm.isOffline ? nil : { indices in
                     Task { await vm.removeTracks(atDisplayed: indices) }

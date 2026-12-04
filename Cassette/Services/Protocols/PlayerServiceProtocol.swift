@@ -12,11 +12,14 @@ protocol PlayerServiceProtocol: AnyObject, Sendable {
     /// Never duplicate this state in a view model.
     var state: PlayerState { get }
 
-    func play(tracks: [DisplayableSong], startIndex: Int) async throws
+    /// Replaces the queue and starts playing. `source` records the playlist the tracks came from, for the
+    /// player bar's "Remove from Playlist"; the legacy overload below passes nil, so any caller that does
+    /// not name a source clears the previous one.
+    func play(tracks: [DisplayableSong], startIndex: Int, source: PlaybackSource?) async throws
     /// Plays the given tracks in shuffled order and marks the session shuffled in one step, so the
     /// queue's shuffle toggle reflects ON immediately. Preserves the original (unshuffled) order so
     /// the toggle can restore it. Replaces the current queue. Empty input is a no-op.
-    func playShuffled(tracks: [DisplayableSong]) async throws
+    func playShuffled(tracks: [DisplayableSong], source: PlaybackSource?) async throws
     func resume() async
     func pause() async
     func stop() async
@@ -72,5 +75,11 @@ protocol PlayerServiceProtocol: AnyObject, Sendable {
 }
 
 extension PlayerServiceProtocol {
+    func play(tracks: [DisplayableSong], startIndex: Int) async throws {
+        try await play(tracks: tracks, startIndex: startIndex, source: nil)
+    }
+    func playShuffled(tracks: [DisplayableSong]) async throws {
+        try await playShuffled(tracks: tracks, source: nil)
+    }
     func restoreFromOtherDevice() async -> Bool { false }
 }
