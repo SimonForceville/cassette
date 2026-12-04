@@ -26,6 +26,11 @@
 > - Clicks between the player bar's controls no longer reach whatever is underneath.
 > - **Faster pages**: album, artist and playlist pages show from a cache (memory, then a disk snapshot after relaunch) and refresh in the background — a playlist opens in ~0.1 s instead of ~0.8 s, a revisited album in ~0.03 s. The Songs screen keeps your library between visits and launches (~0.6–1.2 s instead of ~4 s every time), showing the first page while the rest loads. Numbers measured in a macOS VM with release builds.
 > - A ⌘A on a huge song list no longer freezes the app.
+> - **Songs table**: optional sortable columns (Album, Genre, Year, Rating, Plays, Last Played, Added, BPM, Mood, Energy, Valence, Format); right-click the header to pick them. Ratings are editable and saved to the server.
+> - **Column browser** above Songs (⌘B): Genre → Artist → Album, each pick narrowing the table.
+> - **History** next to the queue: what was played on this Mac, by day.
+> - **Library agent** (optional, Settings › Integrations): connect a self-hosted assistant ([API](docs/library-agent-api.md)) to add music from search, build a playlist from a song, and learn from songs removed from playlists. The player bar gets a Remove from Playlist button while playing from a playlist.
+> - New app icon: black records on white.
 > <!-- /fork-changes -->
 
 ---
