@@ -111,11 +111,15 @@ struct SearchView: View {
                 )
             } else if let vm = viewModel, !vm.isSearching,
                       let results = vm.searchResults, !hasAnyResults(results) {
+                #if os(macOS)
+                SearchNoResultsView(query: trimmed)
+                #else
                 EmptyStateView(
                     systemImage: "magnifyingglass",
                     title: "No results",
                     subtitle: "Try a different search term."
                 )
+                #endif
             } else {
                 List {
                     if let vm = viewModel {
@@ -126,6 +130,10 @@ struct SearchView: View {
                 .miniPlayerBottomMargin()
             }
         }
+        #if os(macOS)
+        // Follows additions started from "Add to Library"; a child view, so this body observes nothing new.
+        .background { AcquisitionPoller() }
+        #endif
         .navigationDestination(for: ArtistID3.self) { artist in
             HistoryRecordingView {
                 await container?.searchHistoryService.record(
@@ -282,6 +290,9 @@ struct SearchView: View {
                 songs: (results.song ?? []).map { DisplayableSong(from: $0) },
                 onAddToPlaylist: { s in songToAddToPlaylist = s }
             )
+            #if os(macOS)
+            AddToLibrarySection(query: searchQuery.trimmingCharacters(in: .whitespaces))
+            #endif
         }
     }
 
