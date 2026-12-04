@@ -5,6 +5,35 @@ Rules for agents working in this repository. The engineering rules live in
 pattern, architecture invariants, quality gates — and apply here unchanged. This file
 covers only how an agent should operate.
 
+## Public fork: no private infrastructure
+
+**This fork is public. Nothing that describes the owner's own setup goes into the repo —
+not in code, tests, fixtures, comments, docs, screenshots, commit messages, branch names,
+`PROGRESS.md` or PR text.** That means hostnames, domains, IPs, ports, usernames, passwords,
+tokens, container IDs, server-side library or download paths, home-directory paths and
+machine names. Git history is permanent: a value committed once and pushed is public even
+after a later commit removes it.
+
+- Integrations with self-hosted services are generic: every address and credential is
+  entered at runtime in Settings and stored in the Keychain, like server credentials.
+  No compiled-in default, no "my server" fallback, no debug shortcut that prefills one.
+- Tests, previews and docs use placeholders only: `example.com` / `.invalid`, `192.0.2.x`
+  (RFC 5737), `user` / `password`, `/path/to/music`.
+- Real values for local testing live outside the repo in `~/.config/cassette-private/`.
+  Never copy them into the tree, not even into a gitignored file, and never write them into
+  a shared `.xcscheme` (environment variables or arguments).
+- Notes about the real setup (what runs where, how the bot is reached) go in
+  `~/.config/cassette-private/`, never in `PROGRESS.md`. There, write the worktree as its
+  name only, never an absolute path, and omit the machine's hostname.
+- Subsonic URLs carry credentials in the query string (`u`, `t`, `s`, `p`). Never log, print
+  or paste a full request or stream URL; redact the query.
+- Screenshots in docs or PRs show placeholder servers only. The server field, Settings and
+  error messages are the usual giveaways.
+- `scripts/leak-guard.sh` runs as the pre-commit, commit-msg and pre-push hook. It checks a
+  private denylist (`~/.config/cassette-private/denylist`) and generic patterns, and refuses to
+  push without the denylist. Never bypass it with `--no-verify`; on a hit, remove the value.
+  A clone or machine without the hooks: `scripts/leak-guard.sh install`.
+
 ## Branches and worktrees
 
 **A subagent working on a different branch uses its own git worktree. Never `git checkout`

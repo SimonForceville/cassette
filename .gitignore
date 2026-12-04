@@ -31,3 +31,8 @@ graphify-out/
 # embedded.mobileprovision — never versioned. Re-downloadable for 5 days via the ADP ID, and
 # the hosted copy lives on R2; see .claude/notes/altstore-pal.md.
 altstore-adp/
+
+# Backstop for private values (the rule: they live in ~/.config/cassette-private/, never here).
+.env
+.env.*
+*.private.*
