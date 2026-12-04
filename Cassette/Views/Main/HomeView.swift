@@ -187,9 +187,6 @@ struct HomeView: View {
     @ViewBuilder
     private var macOSCarousels: some View {
         VStack(alignment: .leading, spacing: 32) {
-            if isOnline {
-                smartShuffleCard
-            }
             if let vm = viewModel {
                 if vm.isLoading && vm.recentAlbums.isEmpty && vm.recentlyPlayed.isEmpty && vm.mostPlayed.isEmpty {
                     ProgressView("Loading your library...")
@@ -242,37 +239,6 @@ struct HomeView: View {
                 }
             }
         }
-    }
-
-    private var isSmartShuffleActive: Bool { container?.playerState.isSmartShuffleActive == true }
-
-    private var smartShuffleCard: some View {
-        Button {
-            Task { await SmartShuffleControl.toggle(container) }
-        } label: {
-            HStack(spacing: CassetteSpacing.s) {
-                Image(systemName: isSmartShuffleActive ? "sparkles" : "shuffle.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(Color.cassetteAccent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(isSmartShuffleActive ? "Exit Smart Shuffle" : "Smart Shuffle")
-                        .font(.cassetteCellTitle)
-                    Text("A random mix from your library")
-                        .font(.cassetteCaption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: isSmartShuffleActive ? "stop.fill" : "play.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.cassetteAccent)
-            }
-            .padding(CassetteSpacing.m)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.cassetteAccent.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: CassetteCornerRadius.standard, style: .continuous))
-            .foregroundStyle(.primary)
-        }
-        .buttonStyle(.plain)
     }
     #endif
 
