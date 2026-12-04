@@ -19,7 +19,8 @@
 #   scripts/leak-guard.sh staged           scan the staged diff        (pre-commit)
 #   scripts/leak-guard.sh msg <file>       scan a commit message       (commit-msg)
 #   scripts/leak-guard.sh push <remote>    scan outgoing commits, refs on stdin (pre-push)
-#   scripts/leak-guard.sh range <a>..<b>   scan the commits in a range (manual audit)
+#   scripts/leak-guard.sh range <revs...>  scan commits, rev-list syntax (e.g. <a>..<b>, --all)
+#   scripts/leak-guard.sh tree [<rev>]     scan every tracked text file at <rev> (default HEAD)
 set -euo pipefail
 export LC_ALL=C   # byte-wise: a stray non-UTF-8 byte must not make cut/grep skip lines (fail open)
 
@@ -173,11 +174,24 @@ EOF
         done
         printf '%s' "$shas" | sort -u | commit_records | scan_records || report "push to $remote"
         ;;
-    range)
-        [ -n "${2:-}" ] || die "range needs <a>..<b>"
+    tree)
+        rev="${2:-HEAD}"
         warn_no_denylist || true
-        git rev-list "$2" | commit_records | scan_records || report "range $2"
-        echo "leak-guard: range $2 clean." >&2
+        # Every text line of every tracked file at <rev> (binary files skipped), plus the paths.
+        { git ls-tree -r --name-only "$rev" | awk '{ print $0 ":path\t" $0 }'
+          # git grep prints "<rev>:<path>:<line>:<text>"; paths with ':' are not expected here.
+          git grep -n -I --full-name -e '' "$rev" -- . 2>/dev/null | awk -v r="$rev:" '
+              { s = substr($0, length(r) + 1); p = index(s, ":"); f = substr(s, 1, p - 1); s = substr(s, p + 1)
+                q = index(s, ":"); print f ":" substr(s, 1, q - 1) "\t" substr(s, q + 1) }'
+        } | scan_records || report "tree $rev"
+        echo "leak-guard: tree $rev clean." >&2
+        ;;
+    range)
+        [ -n "${2:-}" ] || die "range needs rev-list arguments, e.g. <a>..<b> or --all"
+        shift
+        warn_no_denylist || true
+        git rev-list "$@" | commit_records | scan_records || report "range $*"
+        echo "leak-guard: range $* clean." >&2
         ;;
     *)
         sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
