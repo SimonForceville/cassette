@@ -6,6 +6,7 @@ A "Create Playlist from Song" item in macOS song menus. It asks the library agen
 around the song, follows the job, keeps the playlist, and offers to open it.
 
 ## Current state
+- 2026-12-04: tested in the macOS test VM against a mock agent (works end to end); VM speed probe unchanged against main (page opens, Songs open, scroll).
 - `PlaylistFromSongCoordinator` (Services/LibraryAgent, owned by `AppContainer.playlistFromSong`): starts the job, polls `job(id:)` every 3 s in its own task (5 min cap), calls `keepPlaylist` (failure only logged), refreshes the playlist list, reports `PlaylistFromSongEvent`s.
 - `ToastService.show(_:agentName:)` turns events into toasts; "Created <name>" carries the existing `navigateToPlaylist` action.
 - `CreatePlaylistFromSongButton` (macOS, shown only when the agent is configured and the server is online) is in `SongContextMenuItems` (rows, selectable lists, listening history), the bottom player bar menu, the expanded player menu and the queue row menu.
