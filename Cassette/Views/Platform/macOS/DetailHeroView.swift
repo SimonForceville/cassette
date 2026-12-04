@@ -11,6 +11,8 @@ struct DetailHeroView<Accessory: View>: View {
     let title: String
     let primaryLine: String?
     let secondaryLine: String?
+    /// Label and value rows under the lines above; empty for a page that has none.
+    var facts: [DetailFact] = []
     let primaryAction: () -> Void
     let secondaryAction: () -> Void
     /// More buttons after Play and Shuffle, in the same row.
@@ -65,6 +67,22 @@ struct DetailHeroView<Accessory: View>: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .padding(.top, 2)
+                }
+
+                if !facts.isEmpty {
+                    Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 5) {
+                        ForEach(facts) { fact in
+                            GridRow {
+                                Text(fact.label)
+                                    .foregroundStyle(.secondary)
+                                Text(fact.value)
+                                    .lineLimit(1)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                    .font(.system(size: 13))
+                    .padding(.top, 14)
                 }
             }
 

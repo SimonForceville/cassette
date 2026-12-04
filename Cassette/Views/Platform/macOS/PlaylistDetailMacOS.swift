@@ -137,6 +137,7 @@ struct PlaylistDetailMacOS: View {
                 title: vm.name.isEmpty ? name : vm.name,
                 primaryLine: vm.owner,
                 secondaryLine: songs.isEmpty ? nil : String(localized: "\(songs.count) tracks"),
+                facts: songs.isEmpty ? [] : vm.summary.facts(),
                 primaryAction: {
                     Task { try? await container?.playerService.play(tracks: songs, startIndex: 0, source: source) }
                 },

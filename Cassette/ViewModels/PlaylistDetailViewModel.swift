@@ -31,6 +31,18 @@ final class PlaylistDetailViewModel {
     /// Server DTOs by id, for the orderings that need `created` / `year`. Empty offline.
     private var metadataById: [String: Song] = [:]
 
+    /// Seed, length, mood and tempo for the header. Mood and tempo come from the server's tags, so they are
+    /// missing offline.
+    var summary: PlaylistSummary {
+        PlaylistSummary(
+            comment: playlistDetail?.comment,
+            tracks: playlistOrder.map { song in
+                let tags = metadataById[song.id]
+                return PlaylistSummary.Track(duration: song.duration, bpm: tags?.bpm, moods: tags?.moods ?? [])
+            }
+        )
+    }
+
     /// Display ordering; `nil` is the playlist's own order. Persisted per playlist.
     var sort: SongSort? {
         didSet {

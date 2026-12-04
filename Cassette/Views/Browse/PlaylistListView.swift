@@ -446,9 +446,10 @@ private struct OnlinePlaylistRow: View {
                     Text(playlist.name)
                         .font(.cassetteCellTitle)
                         .lineLimit(1)
-                    Text("\(playlist.songCount) tracks")
+                    Text(PlaylistSubtitle.text(for: playlist))
                         .font(.cassetteCaption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
