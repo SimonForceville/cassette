@@ -1,24 +1,25 @@
-# Library agent connection
-Branch: SimonForceville/marley-connection (from main 7fedf6d) · Worktree: marley-connection · Machine: MBP · Plan: docs/library-agent-api.md · Updated: 2026-12-04
+# Add music from search
+Branch: SimonForceville/search-add-music (from SimonForceville/marley-connection) · Worktree: search-add-music · Plan: docs/library-agent-api.md · Updated: 2026-12-04
 
 ## Goal
-Shared base for three features that call a self-hosted library agent: add music from search,
-playlist from a song, remove-from-playlist as a bad-match signal. This branch holds the client,
-the service, Settings, and the API contract; the features branch off it.
+On macOS, an "Add to Library" section at the end of search results asks the library agent for
+candidates when the user clicks, lets them add one, and follows the addition until it lands.
 
 ## Current state
-- `Cassette/Services/LibraryAgent/`: wire types, `LibraryAgentClient` (bearer token, JSON), `LibraryAgentService` (config in Keychain, calls).
-- Settings › Integrations › Library Agent (macOS): name, address, token; Test & Save.
-- Tests: `LibraryAgentClientTests`, `LibraryAgentServiceTests`.
-- The agent side is not built yet; the contract is agreed in principle.
+- `AcquisitionTracker` (Services/LibraryAgent): app-wide, created once in AppContainer; remembers jobs by title+artist, polls `job(id:)`, fires the "Added" toast once.
+- `AddToLibraryViewModel` (ViewModels): Find row -> searching -> up to 3 candidates / error; `reset()` on a new query.
+- `AddToLibrarySection.swift` (Views/Main, macOS only): section, candidate rows, `AcquisitionPoller` (background of SearchView's content, polls every 5 s while on screen), `SearchNoResultsView`.
+- SearchView: two `#if os(macOS)` call sites plus the poller; its body observes nothing new.
+- Tests: `AddToLibraryTests.swift` (12 passing).
 
 ## Decisions (with reasons)
-- Generic "library agent" naming and a user-set display name: the repo is public and must not describe the owner's setup.
-- Config saved only after a passing health check: a typo'd address would otherwise fail later in every feature.
-- One job resource for acquisitions and playlists, per the agent's review.
+- Poller sits behind the list, not in the section: the list is lazy, so a section scrolled out of view would otherwise never start polling.
+- Section shown after real results and after "No results"; not offline or on a search error (the search has not finished successfully).
+- Jobs from `activeJobs(kind:)` are not loaded: they carry no title or artist to match a candidate by; the agent's own `queued` availability covers a relaunch.
+- Job state `running`/unknown shows "Working…" (the spec lists no label for it).
 
 ## Open questions
-- Final contract field names once the agent ships its API.
+- Whether the section should also appear while offline/on a search error if the agent is reachable.
 
 ## Next concrete step
-Build and run `LibraryAgentClientTests` / `LibraryAgentServiceTests`, then branch the three features off this one.
+Try it in the app against a real agent: Find, Add, watch the label and the toast.

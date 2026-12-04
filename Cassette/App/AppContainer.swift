@@ -50,6 +50,8 @@ final class AppContainer {
     let listenBrainzService: ListenBrainzService
     /// The optional self-hosted assistant that adds music and builds playlists (Settings › Integrations).
     let libraryAgentService: LibraryAgentService
+    /// Additions started from search, kept across searches so their progress survives a new query.
+    let acquisitionTracker: AcquisitionTracker
     let externalProvidersStore = ExternalProvidersStore()
     let externalArtworkCache = ExternalArtworkCache()
     let externalArtistImageResolver = ExternalArtistImageResolver()
@@ -120,7 +122,11 @@ final class AppContainer {
         let lbClient = ListenBrainzClient(transport: URLSessionListenBrainzTransport())
         let lb = ListenBrainzService(client: lbClient, keychain: keychain)
         listenBrainzService = lb
-        libraryAgentService = LibraryAgentService(keychain: keychain)
+        let agent = LibraryAgentService(keychain: keychain)
+        libraryAgentService = agent
+        acquisitionTracker = AcquisitionTracker(service: agent) { [toastService] title in
+            toastService.showConfirmation(String(localized: "Added \(title)"))
+        }
 
         let player = PlayerService(state: playerState, mediaResolver: resolver, serverService: server, sessionService: sessionService, artworkImageCache: artworkImageCache, libraryService: library, audioStreamCache: cache, downloadService: download, cacheSettings: cacheSettings, replayGainSettings: replayGainSettings, crossfadeSettings: crossfadeSettings, toastService: toastService, statsService: stats, listenBrainzService: lb)
         _player = player
