@@ -14,9 +14,13 @@ add each one or turn it down, and ask for 5 more.
     list, add (Subsonic append, then report), reject (bad-match report).
   - `PlaylistSuggestionsPanel` (macOS) between the hero and the song list; `DetailHeroView` takes
     an accessory for the extra button. Button shows only with an agent configured and online.
+    Also on the shared `PlaylistDetailView` (macOS only; reached from mood and Wrapped cards) as a
+    sparkles circle button after download.
   - `LibraryServiceProtocol.song(id:)` (getSong) to read each suggested song.
 - The agent side of both endpoints does not exist yet: it has to be built in the agent's repo.
-- Not yet checked in the running app.
+- Checked in the running app (test VM, mock agent): panel, listen, Add (song lands in the playlist,
+  toast, `/feedback/added` sent), turn down (bad-match sent), Suggest More (exclude grows), empty
+  message. The `PlaylistDetailView` variant was built but not clicked through.
 
 ## Decisions (with reasons)
 - Suggestions are library songs only, identified by server song id; Cassette reads each song
@@ -37,5 +41,5 @@ add each one or turn it down, and ask for 5 more.
 - The agent's owner must agree the two endpoints (`suggestions`, `feedback/added`) before merge.
 
 ## Next concrete step
-Check the panel in the running app against a mock agent (macOS test VM), then hand the
-endpoint spec to the agent's session.
+Send the agent's session the endpoint spec (kept in the private notes as
+`marley-suggestions-brief.md`); once it answers, test against the real agent before merging.

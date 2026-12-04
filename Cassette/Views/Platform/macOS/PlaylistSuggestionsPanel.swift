@@ -14,6 +14,8 @@ struct PlaylistSuggestionsPanel: View {
     let playlistName: String
     /// The playlist's songs, never suggested.
     let inPlaylist: Set<String>
+    /// Lines the panel up with the page's own content.
+    var horizontalPadding: CGFloat = 32
 
     @Environment(\.appContainer) private var container
 
@@ -24,7 +26,7 @@ struct PlaylistSuggestionsPanel: View {
         }
         .padding(14)
         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-        .padding(.horizontal, 32)
+        .padding(.horizontal, horizontalPadding)
         .padding(.bottom, 12)
     }
 

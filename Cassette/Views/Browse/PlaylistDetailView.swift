@@ -88,6 +88,10 @@ struct PlaylistDetailView: View {
     @State private var songToAddToPlaylist: DisplayableSong?
 
     @State private var coverRefreshID = UUID()
+    #if os(macOS)
+    /// The library agent's suggestions panel; made on the first "Suggest New Adds".
+    @State private var suggestions: PlaylistSuggestionsModel?
+    #endif
 
     // MARK: In-place edit mode (iOS only — macOS keeps EditPlaylistSheet). The detail view becomes the editor:
     // hero → editable cover carousel, title/description → fields, track list (Gate 2) → reorder + multi-select.
@@ -219,6 +223,23 @@ struct PlaylistDetailView: View {
             .listRowInsets(EdgeInsets())
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
+
+            #if os(macOS)
+            if !isEditing, let suggestions, suggestions.isOpen, let vm = viewModel {
+                PlaylistSuggestionsPanel(
+                    model: suggestions,
+                    playlistName: vm.name.isEmpty ? initialName : vm.name,
+                    inPlaylist: Set(vm.playlistOrderedIds),
+                    horizontalPadding: CassetteSpacing.l
+                )
+                .padding(.top, CassetteSpacing.m)
+                // Light or dark like the page under it, so the system controls stay legible on the theme.
+                .environment(\.colorScheme, theme.isThemed ? (theme.isLight ? .light : .dark) : colorScheme)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(bodyColor)
+            }
+            #endif
 
             let resolved = resolvedSongs(viewModel)
             if isLoadingSkeleton(resolved) {
@@ -871,6 +892,36 @@ struct PlaylistDetailView: View {
     }
     #endif
 
+    // MARK: - Suggestions
+
+    #if os(macOS)
+    /// "Suggest New Adds": only with a library agent set up, and online, since adding edits the playlist.
+    @ViewBuilder
+    private func suggestButton(_ vm: PlaylistDetailViewModel?) -> some View {
+        if let vm, let c = container, c.libraryAgentService.isConfigured, !vm.isOffline {
+            Button {
+                let model = suggestions ?? PlaylistSuggestionsModel(
+                    playlistId: playlistId,
+                    agent: c.libraryAgentService,
+                    libraryService: c.libraryService,
+                    playlistService: c.playlistService,
+                    toastService: c.toastService
+                )
+                suggestions = model
+                Task { await model.fetch(inPlaylist: Set(vm.playlistOrderedIds)) }
+            } label: {
+                Image(systemName: "sparkles")
+                    .font(.cassetteCellTitle)
+                    .foregroundStyle(headerTextColor)
+                    .cassetteGlassButton(size: 44)
+            }
+            .disabled(suggestions?.phase == .loading)
+            .help("Suggest New Adds: \(c.libraryAgentService.displayName) picks \(PlaylistSuggestionsModel.batchSize) library songs that would fit")
+            .accessibilityLabel("Suggest New Adds")
+        }
+    }
+    #endif
+
     // MARK: - Header
 
     private func playlistHeader(vm: PlaylistDetailViewModel?) -> some View {
@@ -986,6 +1037,9 @@ struct PlaylistDetailView: View {
                             .opacity(0.4)
                         }
                     }
+                    #if os(macOS)
+                    suggestButton(vm)
+                    #endif
                 }
                 .buttonStyle(.borderless)
                 .padding(.horizontal, CassetteSpacing.l)
