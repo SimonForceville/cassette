@@ -8,22 +8,27 @@ import Foundation
 @testable import Cassette
 
 /// Records requests and answers each with a canned status and body.
-final class AgentStub: @unchecked Sendable {
+nonisolated final class AgentStub: @unchecked Sendable {
     private let lock = NSLock()
     private var _requests: [URLRequest] = []
-    var status = 200
-    var body = Data("{}".utf8)
+    private var _status = 200
+    private var _body = Data("{}".utf8)
 
     var requests: [URLRequest] { lock.withLock { _requests } }
 
     func reply(_ status: Int, _ json: String) {
-        self.status = status
-        body = Data(json.utf8)
+        lock.withLock {
+            _status = status
+            _body = Data(json.utf8)
+        }
     }
 
     var client: LibraryAgentClient {
         LibraryAgentClient { [self] request in
-            lock.withLock { _requests.append(request) }
+            let (status, body) = lock.withLock {
+                _requests.append(request)
+                return (_status, _body)
+            }
             let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
             return (body, response)
         }
