@@ -6,6 +6,7 @@ One gesture, "this song is a bad match for this playlist": remove it and tell th
 learns. Works on any playlist. Also reachable from the docked player bar on macOS.
 
 ## Current state
+- 2026-12-04: tested in the macOS test VM against a mock agent (works end to end); VM speed probe unchanged against main (page opens, Songs open, scroll).
 - Done: reporting after a removal, the player-bar button and menu item, the playback source, tests.
 - `PlaylistBadMatch` (`Cassette/Services/LibraryAgent/`): `report(...)` fires `reportBadMatch` per removed song, only when the agent is configured, never awaited by the removal; `removeNowPlaying(...)` is the player bar's flow.
 - `PlaylistDetailViewModel.removeTrack(at:)` / `removeTracks(atDisplayed:)` report after the server accepted the removal (`badMatchReporter`, a `BadMatchReporting`; the app passes `libraryAgentService`).
