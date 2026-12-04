@@ -105,7 +105,7 @@ struct QueueView: View {
                                 HapticFeedback.medium.trigger()
                                 Task {
                                     do {
-                                        try await container?.playerService.play(tracks: queue, startIndex: absoluteIndex)
+                                        try await container?.playerService.play(tracks: queue, startIndex: absoluteIndex, source: container?.playerState.playbackSource)
                                     } catch {
                                         Logger.player.error("[PLAYBACK] play failed: \(error, privacy: .public)")
                                     }
@@ -416,7 +416,7 @@ struct InlineQueueList: View {
                             HapticFeedback.medium.trigger()
                             Task {
                                 do {
-                                    try await container?.playerService.play(tracks: queue, startIndex: absoluteIndex)
+                                    try await container?.playerService.play(tracks: queue, startIndex: absoluteIndex, source: container?.playerState.playbackSource)
                                 } catch {
                                     Logger.player.error("[PLAYBACK] play failed: \(error, privacy: .public)")
                                 }

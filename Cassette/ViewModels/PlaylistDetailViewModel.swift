@@ -62,6 +62,8 @@ final class PlaylistDetailViewModel {
     var playlistOrderedIds: [String] { playlistOrder.map(\.id) }
 
     private let playlistId: String
+    /// The latest bad-match report, so a test can await it instead of sleeping. nil when none was sent.
+    @ObservationIgnored private(set) var lastBadMatchReport: Task<Void, Never>?
     private let libraryService: any LibraryServiceProtocol
     private let downloadService: any DownloadServiceProtocol
     private let playlistService: any PlaylistServiceProtocol
@@ -69,6 +71,8 @@ final class PlaylistDetailViewModel {
     private let serverState: ServerState
     /// The undo manager edits register with; nil registers nothing (iOS, and tests that do not look at undo).
     private let undoManagerProvider: @MainActor () -> UndoManager?
+    /// Told about each removal, as a bad-match signal. nil, or not configured, tells nobody.
+    private let badMatchReporter: (any BadMatchReporting)?
 
     init(
         playlistId: String,
@@ -77,9 +81,11 @@ final class PlaylistDetailViewModel {
         playlistService: any PlaylistServiceProtocol,
         toastService: ToastService,
         serverState: ServerState,
-        undoManagerProvider: @escaping @MainActor () -> UndoManager? = { PlaylistUndo.windowUndoManager() }
+        undoManagerProvider: @escaping @MainActor () -> UndoManager? = { PlaylistUndo.windowUndoManager() },
+        badMatchReporter: (any BadMatchReporting)? = nil
     ) {
         self.undoManagerProvider = undoManagerProvider
+        self.badMatchReporter = badMatchReporter
         self.playlistId = playlistId
         self.libraryService = libraryService
         self.downloadService = downloadService
@@ -396,7 +402,15 @@ final class PlaylistDetailViewModel {
     }
 
     /// Called once the server accepted a removal. `removed` are the rows taken out, in any order.
+    /// Registers the undo, then tells the library agent (fire and forget; an undo does not un-report).
     private func registerRemoveUndo(orderBefore: [String], orderAfter: [String], removed: [DisplayableSong]) {
+        // Handle kept in `lastBadMatchReport` for tests; the removal never waits on it.
+        lastBadMatchReport = PlaylistBadMatch.report(
+            songIds: removed.map(\.id),
+            playlistId: playlistId,
+            reporter: badMatchReporter,
+            toastService: toastService
+        )
         PlaylistUndo.registerRemove(
             playlistId: playlistId,
             playlistName: name,

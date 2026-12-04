@@ -700,7 +700,7 @@ struct FullPlayerExpandedView: View {
                                     if offset == upNext.count - 1 && dropTargetGap == absoluteIndex + 1 { queueInsertionLine }
                                 }
                                 .onTapGesture {
-                                    Task { try? await container?.playerService.play(tracks: queue, startIndex: absoluteIndex) }
+                                    Task { try? await container?.playerService.play(tracks: queue, startIndex: absoluteIndex, source: container?.playerState.playbackSource) }
                                 }
                                 .onDrag {
                                     // Positional payload — the delegate resolves by position, never song id.

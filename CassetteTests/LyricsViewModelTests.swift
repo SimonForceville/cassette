@@ -16,8 +16,10 @@ final class MockPlayerService: PlayerServiceProtocol {
     let state: PlayerState = PlayerState()
     var seekCalledWith: TimeInterval?
 
-    func play(tracks: [DisplayableSong], startIndex: Int) async throws {}
-    func playShuffled(tracks: [DisplayableSong]) async throws {}
+    /// The `source` of every play call, in order, so a test can see what a caller passed (nil: none named).
+    private(set) var playedSources: [PlaybackSource?] = []
+    func play(tracks: [DisplayableSong], startIndex: Int, source: PlaybackSource?) async throws { playedSources.append(source) }
+    func playShuffled(tracks: [DisplayableSong], source: PlaybackSource?) async throws { playedSources.append(source) }
     func resume() async {}
     func pause() async {}
     func stop() async {}

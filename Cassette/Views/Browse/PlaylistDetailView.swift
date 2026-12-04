@@ -74,7 +74,8 @@ struct PlaylistDetailView: View {
                 downloadService: c.downloadService,
                 playlistService: c.playlistService,
                 toastService: c.toastService,
-                serverState: c.serverState
+                serverState: c.serverState,
+                badMatchReporter: c.libraryAgentService
             )
         }
     }
@@ -192,6 +193,11 @@ struct PlaylistDetailView: View {
     }
 
     /// Prefer the view model's list; fall back to the downloaded copy when it is empty.
+    /// What the player records as the queue's origin when something plays from this page.
+    private func playbackSource(_ vm: PlaylistDetailViewModel?) -> PlaybackSource {
+        .playlist(id: playlistId, name: vm?.name ?? initialName)
+    }
+
     private func resolvedSongs(_ vm: PlaylistDetailViewModel?) -> [DisplayableSong] {
         if let songs = vm?.songs, !songs.isEmpty { return songs }
         return downloadedFallbackSongs
@@ -253,7 +259,7 @@ struct PlaylistDetailView: View {
                         onTap: { index in
                             Task {
                                 do {
-                                    try await container?.playerService.play(tracks: songs, startIndex: index)
+                                    try await container?.playerService.play(tracks: songs, startIndex: index, source: playbackSource(vm))
                                 } catch {
                                     Logger.player.error("[PLAYBACK] play failed: \(error, privacy: .public)")
                                 }
@@ -911,7 +917,7 @@ struct PlaylistDetailView: View {
                         Task {
                             let songs = resolvedSongs(vm)
                             guard !songs.isEmpty else { return }
-                            try? await container?.playerService.playShuffled(tracks: songs)
+                            try? await container?.playerService.playShuffled(tracks: songs, source: playbackSource(vm))
                         }
                     } label: {
                         Image(systemName: "shuffle")
@@ -926,7 +932,7 @@ struct PlaylistDetailView: View {
                         Task {
                             let songs = resolvedSongs(vm)
                             guard !songs.isEmpty else { return }
-                            try? await container?.playerService.play(tracks: songs, startIndex: 0)
+                            try? await container?.playerService.play(tracks: songs, startIndex: 0, source: playbackSource(vm))
                         }
                     }, isDisabled: resolvedSongs(vm).isEmpty || (vm?.isDownloadingPlaylist == true), accentColor: heroButtonVariant.background, labelColor: heroButtonVariant.foreground)
                     .frame(maxWidth: 220)

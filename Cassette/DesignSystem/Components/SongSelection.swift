@@ -200,11 +200,13 @@ extension View {
     /// Makes a `List(selection: $selection)` of song rows behave like a Finder list.
     /// - Parameters:
     ///   - songs: the rows, in display order; the selection holds positions in it.
+    ///   - playbackSource: the playlist the rows are, so playing several of them can record it.
     ///   - onPlay: double-click on one row. Plays the whole list from there, as a click used to.
     ///   - onRemove: removes rows from the playlist; nil outside a playlist.
     func songListSelection(
         songs: [DisplayableSong],
         selection: Binding<Set<Int>>,
+        playbackSource: PlaybackSource? = nil,
         onPlay: @escaping (Int) -> Void,
         onRemove: ((Set<Int>) -> Void)? = nil,
         onDownload: ((String) -> Void)? = nil,
@@ -213,6 +215,7 @@ extension View {
         modifier(SongListSelection(
             songs: songs,
             selection: selection,
+            playbackSource: playbackSource,
             onPlay: onPlay,
             onRemove: onRemove,
             onDownload: onDownload,
@@ -241,6 +244,8 @@ private struct SongBatch: Identifiable {
 private struct SongListSelection: ViewModifier {
     let songs: [DisplayableSong]
     @Binding var selection: Set<Int>
+    /// The playlist these rows are, when they are one: a multi-row play records it as the queue's origin.
+    let playbackSource: PlaybackSource?
     let onPlay: (Int) -> Void
     let onRemove: ((Set<Int>) -> Void)?
     let onDownload: ((String) -> Void)?
@@ -310,7 +315,7 @@ private struct SongListSelection: ViewModifier {
         } else {
             let picked = songs(at: indices)
             guard !picked.isEmpty else { return }
-            Task { try? await container?.playerService.play(tracks: picked, startIndex: 0) }
+            Task { try? await container?.playerService.play(tracks: picked, startIndex: 0, source: playbackSource) }
         }
     }
 
@@ -356,7 +361,7 @@ private struct SongListSelection: ViewModifier {
     @ViewBuilder
     private func multiSongMenu(_ picked: [DisplayableSong], indices: Set<Int>) -> some View {
         Button {
-            Task { try? await container?.playerService.play(tracks: picked, startIndex: 0) }
+            Task { try? await container?.playerService.play(tracks: picked, startIndex: 0, source: playbackSource) }
         } label: {
             Label("Play \(picked.count) Songs", systemImage: "play.fill")
         }

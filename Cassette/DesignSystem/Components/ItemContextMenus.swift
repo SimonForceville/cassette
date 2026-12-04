@@ -216,6 +216,11 @@ struct CollectionContextMenuModifier: ViewModifier {
         container?.pinService.isPinned(itemType: itemType, itemId: itemId) == true
     }
 
+    /// A playlist's Play and Shuffle record it as the queue's origin, like the playlist page does.
+    private var playbackSource: PlaybackSource? {
+        itemType == .playlist ? .playlist(id: itemId, name: displayName) : nil
+    }
+
     private var isFavorite: Bool {
         guard let ft = favoriteType else { return false }
         return container?.favoritesService.isFavorite(itemType: ft, itemId: itemId) == true
@@ -230,7 +235,7 @@ struct CollectionContextMenuModifier: ViewModifier {
                             let songs = await resolveSongs()
                             guard !songs.isEmpty else { return }
                             do {
-                                try await container?.playerService.play(tracks: songs, startIndex: 0)
+                                try await container?.playerService.play(tracks: songs, startIndex: 0, source: playbackSource)
                             } catch {
                                 Logger.player.error("[PLAYBACK] play failed: \(error, privacy: .public)")
                             }
@@ -244,7 +249,7 @@ struct CollectionContextMenuModifier: ViewModifier {
                             let songs = await resolveSongs()
                             guard !songs.isEmpty else { return }
                             do {
-                                try await container?.playerService.playShuffled(tracks: songs)
+                                try await container?.playerService.playShuffled(tracks: songs, source: playbackSource)
                             } catch {
                                 Logger.player.error("[PLAYBACK] play failed: \(error, privacy: .public)")
                             }
@@ -385,6 +390,11 @@ struct LazyCollectionContextMenuModifier: ViewModifier {
         container?.pinService.isPinned(itemType: itemType, itemId: itemId) == true
     }
 
+    /// A playlist's Play and Shuffle record it as the queue's origin, like the playlist page does.
+    private var playbackSource: PlaybackSource? {
+        itemType == .playlist ? .playlist(id: itemId, name: displayName) : nil
+    }
+
     private var isFavorite: Bool {
         guard let ft = favoriteType else { return false }
         return container?.favoritesService.isFavorite(itemType: ft, itemId: itemId) == true
@@ -399,7 +409,7 @@ struct LazyCollectionContextMenuModifier: ViewModifier {
                         Task {
                             guard let songs = try? await songLoader(), !songs.isEmpty else { return }
                             do {
-                                try await container?.playerService.play(tracks: songs, startIndex: 0)
+                                try await container?.playerService.play(tracks: songs, startIndex: 0, source: playbackSource)
                             } catch {
                                 Logger.player.error("[PLAYBACK] play failed: \(error, privacy: .public)")
                             }
@@ -412,7 +422,7 @@ struct LazyCollectionContextMenuModifier: ViewModifier {
                         Task {
                             guard let songs = try? await songLoader(), !songs.isEmpty else { return }
                             do {
-                                try await container?.playerService.playShuffled(tracks: songs)
+                                try await container?.playerService.playShuffled(tracks: songs, source: playbackSource)
                             } catch {
                                 Logger.player.error("[PLAYBACK] play failed: \(error, privacy: .public)")
                             }

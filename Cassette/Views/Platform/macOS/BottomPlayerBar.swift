@@ -24,6 +24,8 @@ struct BottomPlayerBar: View {
     @State private var showVolumeSlider = false
     @State private var sliderDismissTask: Task<Void, Never>?
     @State private var barWidth: CGFloat = 800
+    /// True while a "Remove from Playlist" is in flight, so a second click cannot remove a duplicate too.
+    @State private var isRemovingFromPlaylist = false
 
     var onArtworkTap: (() -> Void)? = nil
 
@@ -45,6 +47,15 @@ struct BottomPlayerBar: View {
     private var isCompact: Bool { barWidth < 560 }
     private var isNarrow: Bool { barWidth < 400 }
     private var serverId: UUID? { container?.serverState.activeServer?.id }
+    /// The playlist the queue was started from. It changes only when playback starts, so reading it
+    /// here does not make the bar re-render with playback time.
+    private var sourcePlaylistName: String? {
+        guard case .playlist(_, let name)? = playerState?.playbackSource else { return nil }
+        return name
+    }
+    private var canRemoveFromPlaylist: Bool {
+        sourcePlaylistName != nil && currentTrack != nil && !isLiveStream && container?.serverState.isOnline == true
+    }
 
     private var artistAlbumLine: String {
         guard !isLiveStream else { return " " }
@@ -218,6 +229,10 @@ struct BottomPlayerBar: View {
                 showAddToPlaylist = true
             }
             .disabled(noTrack || container?.serverState.isOnline != true)
+            if canRemoveFromPlaylist {
+                Button("Remove from Playlist") { removeFromPlaylist() }
+                    .disabled(isRemovingFromPlaylist)
+            }
             if let track = currentTrack {
                 CreatePlaylistFromSongButton(song: track, showsIcon: false)
                 Divider()
@@ -414,6 +429,19 @@ struct BottomPlayerBar: View {
                 ellipsisMenu
             }
 
+            if canRemoveFromPlaylist, let playlistName = sourcePlaylistName {
+                Button {
+                    removeFromPlaylist()
+                } label: {
+                    Image(systemName: "minus.circle")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.primary.opacity(0.8))
+                }
+                .buttonStyle(.plain)
+                .disabled(isRemovingFromPlaylist)
+                .help("Remove from \(playlistName)")
+            }
+
             // Favouriting what is playing was two clicks into the … menu; ⌘L and this star are
             // the same action, reachable without aiming.
             Button {
@@ -486,6 +514,32 @@ struct BottomPlayerBar: View {
             isFavorite.toggle()
         } catch {
             Logger.ui.error("BottomPlayerBar: toggleFavorite failed — \(error)")
+        }
+    }
+
+    /// "This song is a bad match for the playlist it is playing from": removes it (undoable), tells the
+    /// library agent if one is set up, skips on and confirms. The work is in `PlaylistBadMatch`.
+    private func removeFromPlaylist() {
+        guard !isRemovingFromPlaylist, let container, let track = currentTrack,
+              case .playlist(let playlistId, let playlistName)? = playerState?.playbackSource else { return }
+        isRemovingFromPlaylist = true
+        Task {
+            await PlaylistBadMatch.removeNowPlaying(
+                song: track,
+                playlistId: playlistId,
+                playlistName: playlistName,
+                libraryService: container.libraryService,
+                playlistService: container.playlistService,
+                reporter: container.libraryAgentService,
+                toastService: container.toastService,
+                undoManager: PlaylistUndo.windowUndoManager(),
+                skip: {
+                    // The queue may have moved on while the server answered: skip only if this is still the song.
+                    guard container.playerState.currentTrack?.id == track.id else { return }
+                    try? await container.playerService.skipToNext()
+                }
+            )
+            isRemovingFromPlaylist = false
         }
     }
 

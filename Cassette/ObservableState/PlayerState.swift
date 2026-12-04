@@ -41,6 +41,11 @@ final class PlayerState {
     /// smart shuffle batch), and indices `[originalQueueEndIndex...]` are added by auto-extend.
     /// Reset to `nil` on play(tracks:), playRadio(), stop().
     var originalQueueEndIndex: Int?
+    /// The playlist the current queue was started from, if any. Set by a play call that names one,
+    /// cleared by every other play call that replaces the queue (and by stop/radio). Queue edits and
+    /// track skips keep it. It changes only when playback starts, never with playback time, so views
+    /// can read it without re-rendering on ticks. Not persisted: a relaunch forgets it.
+    var playbackSource: PlaybackSource?
 
     // MARK: - Derived UI state
 
