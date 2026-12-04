@@ -18,5 +18,7 @@ Feature #3 of the 2026-12-04 list: an iTunes-style column browser above the macO
 ## Open questions
 - None.
 
+- Perf probe with browser hidden: unchanged (scratchpad perf-cb.txt: pages 32-38 ms, Songs open 1285 ms, Songs scroll 114 fr/32 hitches, same as song-columns).
+
 ## Next concrete step
-`~/opt/vmtools/perfrun.sh column-browser --songs` and compare with scratchpad perf-cols-after2.txt; then commit.
+Wait for Simon's yes to merge song-columns then this branch into main; delete PROGRESS.md in the merge.
