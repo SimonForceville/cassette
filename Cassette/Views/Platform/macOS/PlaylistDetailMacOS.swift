@@ -54,6 +54,8 @@ struct PlaylistDetailMacOS: View {
     private var isPinned: Bool { !pinnedMatches.isEmpty }
     /// Selected rows, as positions in `vm.songs`.
     @State private var selectedRows: Set<Int> = []
+    /// The library agent's suggestions panel; made on the first "Suggest New Adds".
+    @State private var suggestions: PlaylistSuggestionsModel?
 
     var body: some View {
         Group {
@@ -142,9 +144,18 @@ struct PlaylistDetailMacOS: View {
                     Task {
                         try? await container?.playerService.playShuffled(tracks: songs, source: source)
                     }
-                }
+                },
+                accessory: { suggestButton(vm) }
             )
             .frame(maxWidth: .infinity)
+
+            if let suggestions, suggestions.isOpen {
+                PlaylistSuggestionsPanel(
+                    model: suggestions,
+                    playlistName: vm.name.isEmpty ? name : vm.name,
+                    inPlaylist: Set(vm.playlistOrderedIds)
+                )
+            }
 
             List(selection: $selectedRows) {
                 if vm.isLoading && songs.isEmpty {
@@ -223,6 +234,31 @@ struct PlaylistDetailMacOS: View {
             .sheet(item: $songToAddToPlaylist) { song in
                 AddToPlaylistSheet(song: song)
             }
+        }
+    }
+
+    /// "Suggest New Adds": only with a library agent set up, and online, since adding edits the playlist.
+    @ViewBuilder
+    private func suggestButton(_ vm: PlaylistDetailViewModel) -> some View {
+        if let c = container, c.libraryAgentService.isConfigured, !vm.isOffline {
+            Button {
+                let model = suggestions ?? PlaylistSuggestionsModel(
+                    playlistId: playlistId,
+                    agent: c.libraryAgentService,
+                    libraryService: c.libraryService,
+                    playlistService: c.playlistService,
+                    toastService: c.toastService
+                )
+                suggestions = model
+                Task { await model.fetch(inPlaylist: Set(vm.playlistOrderedIds)) }
+            } label: {
+                Label("Suggest New Adds", systemImage: "sparkles")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(suggestions?.phase == .loading)
+            .help("Ask \(c.libraryAgentService.displayName) for \(PlaylistSuggestionsModel.batchSize) library songs that would fit")
         }
     }
 

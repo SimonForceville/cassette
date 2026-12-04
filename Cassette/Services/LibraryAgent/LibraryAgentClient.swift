@@ -79,6 +79,20 @@ nonisolated struct LibraryAgentClient: Sendable {
                                   body: ["playlistId": playlistId, "songId": songId], config: config))
     }
 
+    /// Up to `limit` library songs that would fit the playlist, leaving out `exclude` (songs already
+    /// shown). Answers in seconds: the agent ranks songs it has already analysed.
+    func suggestions(playlistId: String, limit: Int, exclude: [String], config: LibraryAgentConfig) async throws -> LibraryAgentSuggestions {
+        let body: [String: AgentBodyValue] = ["limit": AgentBodyValue(limit), "exclude": AgentBodyValue(exclude)]
+        return try await decode(LibraryAgentSuggestions.self,
+                                request("POST", ["playlists", playlistId, "suggestions"], body: body, config: config))
+    }
+
+    /// Tells the agent a song it suggested was added to the playlist, so it keeps it there.
+    func reportAdded(playlistId: String, songId: String, config: LibraryAgentConfig) async throws {
+        try await perform(request("POST", ["feedback", "added"],
+                                  body: ["playlistId": playlistId, "songId": songId], config: config))
+    }
+
     // MARK: - Plumbing
 
     /// `<base>/api/v1/<path...>`, each path part percent-encoded on its own.

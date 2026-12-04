@@ -18,6 +18,12 @@ final class PSLibraryStub: LibraryServiceProtocol {
         if let playlistResult { return playlistResult }
         throw URLError(.unknown)
     }
+    /// What `song(id:)` finds; any other id is unknown to the server.
+    var songsById: [String: Song] = [:]
+    func song(id: String) async throws -> Song {
+        if let song = songsById[id] { return song }
+        throw URLError(.fileDoesNotExist)
+    }
     func coverArtURL(id: String, size: Int?) async -> URL? { nil }
     func streamURL(songId: String) async -> URL? { nil }
     func findArtist(byName name: String) async -> ArtistID3? { nil }

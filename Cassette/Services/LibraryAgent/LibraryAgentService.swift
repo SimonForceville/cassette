@@ -79,6 +79,14 @@ final class LibraryAgentService {
         try await client.reportBadMatch(playlistId: playlistId, songId: songId, config: requireConfig())
     }
 
+    func suggestions(playlistId: String, limit: Int, exclude: [String]) async throws -> LibraryAgentSuggestions {
+        try await client.suggestions(playlistId: playlistId, limit: limit, exclude: exclude, config: requireConfig())
+    }
+
+    func reportAdded(playlistId: String, songId: String) async throws {
+        try await client.reportAdded(playlistId: playlistId, songId: songId, config: requireConfig())
+    }
+
     private func requireConfig() throws -> LibraryAgentConfig {
         guard let config else { throw LibraryAgentError.notConfigured }
         return config

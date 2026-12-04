@@ -132,6 +132,10 @@ actor LibraryService: LibraryServiceProtocol {
         try await client().getPlaylists()
     }
 
+    func song(id: String) async throws -> Song {
+        try await client().getSong(id: id)
+    }
+
     func playlist(id: String) async throws -> PlaylistWithSongs {
         let c = try await client()
         let token = pages.beginFetch()

@@ -106,6 +106,44 @@ struct LibraryAgentClientTests {
         }
     }
 
+    @Test func suggestionsPostLimitAndExcludeAndDropBadRows() async throws {
+        let stub = AgentStub()
+        stub.reply(200, """
+        {"suggestions":[
+          {"songId":"s1","title":"One","artist":"A","reason":"close to Two and Three"},
+          {"title":"no id"},
+          {"songId":"s2"}
+        ],"message":null}
+        """)
+        let answer = try await stub.client.suggestions(playlistId: "pl/1", limit: 5, exclude: ["s9"], config: config)
+        #expect(answer.suggestions.map(\.songId) == ["s1", "s2"])
+        #expect(answer.suggestions.first?.reason == "close to Two and Three")
+        let request = try #require(stub.requests.first)
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.path(percentEncoded: true) == "/api/v1/playlists/pl%2F1/suggestions")
+        let body = try JSONSerialization.jsonObject(with: try #require(request.httpBody)) as? [String: Any]
+        #expect(body?["limit"] as? Int == 5)
+        #expect(body?["exclude"] as? [String] == ["s9"])
+    }
+
+    @Test func noSuggestionsCarryTheAgentsReason() async throws {
+        let stub = AgentStub()
+        stub.reply(200, #"{"suggestions":[],"message":"Too few analysed songs."}"#)
+        let answer = try await stub.client.suggestions(playlistId: "p", limit: 5, exclude: [], config: config)
+        #expect(answer.suggestions.isEmpty && answer.message == "Too few analysed songs.")
+    }
+
+    @Test func reportingAnAddPostsPlaylistAndSong() async throws {
+        let stub = AgentStub()
+        stub.reply(204, "")
+        try await stub.client.reportAdded(playlistId: "p1", songId: "s1", config: config)
+        let request = try #require(stub.requests.first)
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.path() == "/api/v1/feedback/added")
+        let body = try JSONSerialization.jsonObject(with: try #require(request.httpBody)) as? [String: String]
+        #expect(body == ["playlistId": "p1", "songId": "s1"])
+    }
+
     @Test func addressesAreParsedLeniently() {
         #expect(LibraryAgentConfig.parseAddress("192.0.2.10:8080")?.absoluteString == "http://192.0.2.10:8080")
         #expect(LibraryAgentConfig.parseAddress("https://agent.example.com")?.host() == "agent.example.com")
