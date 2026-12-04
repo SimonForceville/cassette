@@ -29,7 +29,18 @@ struct RootViewMacOS: View {
     @State private var history = NavigationHistory()
 
     var body: some View {
-        commandHandlers(navigationHandlers(mainContent))
+        presentations(commandHandlers(navigationHandlers(mainContent)))
+    }
+
+    /// The sheet any song menu opens through `AppContainer.showInPlaylists`.
+    private func presentations(_ content: some View) -> some View {
+        content
+            .sheet(item: Binding(
+                get: { container?.showInPlaylists.song },
+                set: { container?.showInPlaylists.song = $0 }
+            )) { song in
+                ShowInPlaylistsSheet(song: song)
+            }
     }
 
     private var mainContent: some View {

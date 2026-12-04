@@ -54,6 +54,10 @@ final class AppContainer {
     let acquisitionTracker: AcquisitionTracker
     /// Builds playlists from a song with the library agent. Owned here so a build outlives the menu that started it.
     let playlistFromSong: PlaylistFromSongCoordinator
+    /// Which song playlists the "Show in Playlists" sheet is open for (macOS; the root presents it).
+    let showInPlaylists: ShowInPlaylistsPresenter
+    /// Song id to playlists containing it, for the active server. Answers "Show in Playlists".
+    let playlistMembership: PlaylistMembershipIndex
     let externalProvidersStore = ExternalProvidersStore()
     let externalArtworkCache = ExternalArtworkCache()
     let externalArtistImageResolver = ExternalArtistImageResolver()
@@ -142,6 +146,8 @@ final class AppContainer {
         pinService = pin
         let playlist = PlaylistService(serverService: server, modelContainer: modelContainer, downloadService: download, pages: pages)
         playlistService = playlist
+        playlistMembership = PlaylistMembershipIndex.make(serverService: server, directory: PlaylistMembershipIndex.defaultDirectory)
+        showInPlaylists = ShowInPlaylistsPresenter()
 
         let toast = toastService
         playlistFromSong = PlaylistFromSongCoordinator(

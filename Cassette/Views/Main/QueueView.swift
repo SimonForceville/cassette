@@ -327,6 +327,7 @@ private struct QueueRow: View {
             .disabled(!isOnline)
 
             #if os(macOS)
+            ShowInPlaylistsButton(song: song)
             CreatePlaylistFromSongButton(song: song)
             #endif
 

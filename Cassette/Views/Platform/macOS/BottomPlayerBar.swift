@@ -229,6 +229,9 @@ struct BottomPlayerBar: View {
                 showAddToPlaylist = true
             }
             .disabled(noTrack || container?.serverState.isOnline != true)
+            if let track = currentTrack {
+                ShowInPlaylistsButton(song: track, showsIcon: false)
+            }
             if canRemoveFromPlaylist {
                 Button("Remove from Playlist") { removeFromPlaylist() }
                     .disabled(isRemovingFromPlaylist)

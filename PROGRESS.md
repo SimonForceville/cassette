@@ -6,7 +6,7 @@ Branch: feat/show-in-playlists (from main) · Worktree: main · Plan: none · Up
 playlists that contain the song; clicking one opens it.
 
 ## Current state
-`PlaylistMembershipIndex` (Services/Implementations) is done and covered by `PlaylistMembershipIndexTests` (14 tests, passing). Not yet wired: no `AppContainer` property, presenter, view model, sheet or menu entries.
+Implemented and building (macOS and iOS, no new warnings): `PlaylistMembershipIndex` (14 tests passing), `ShowInPlaylistsPresenter` + `ShowInPlaylistsViewModel`, `ShowInPlaylistsSheet` (presented from `RootViewMacOS`), `ShowInPlaylistsButton` in the song context menu (`SongContextMenuItems`), the queue row menu, the bottom player bar and the full player ⋯ menus. Not yet checked by hand in the running app.
 
 ## Decisions (with reasons)
 - Local index in Cassette over the plain Subsonic API, not a library-agent endpoint. Subsonic and
@@ -29,4 +29,4 @@ playlists that contain the song; clicking one opens it.
 - None.
 
 ## Next concrete step
-Add `playlistMembership` and `showInPlaylists` (`ShowInPlaylistsPresenter`) to `AppContainer`, then `ShowInPlaylistsViewModel` and `ShowInPlaylistsSheet`.
+Run the app (macOS) against a server with playlists: right-click a song > Show in Playlists…, check the cold build progress, the empty state, the offline footer, and that clicking a row opens the playlist.
