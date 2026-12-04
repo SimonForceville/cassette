@@ -51,11 +51,14 @@ the playlist's own songs, the songs in `exclude` (the ones Cassette has already 
 songs reported as bad matches for that playlist. It answers within a few seconds, like any
 other call. A **Suggestion** is `songId` (the server's song id) with optional `title`,
 `artist` and `reason` (one short line on why it fits); Cassette reads the song itself from
-the server. With nothing to suggest, `suggestions` is empty and `message` may say why.
-`404` for a playlist the agent can't see.
+the server. With nothing to suggest, `suggestions` is empty and `message` (otherwise `null`)
+says why; Cassette shows it as is. That is also how the agent declines a playlist it rebuilds
+from its own definition, where a song added by hand would not last: an empty list, and a message
+saying where to change the playlist instead. `404` for a playlist the agent can't see.
 
 The user listens first and then decides. **Add**: Cassette appends the song through the
 Subsonic API, then posts `/feedback/added`, so the agent keeps the song when it rebuilds the
 playlist. **Not for this playlist**: Cassette posts `/feedback/bad-match`, as for a removal,
-and the agent stops suggesting that song there. Songs the user does neither with are only
-excluded for as long as the panel stays open.
+and the agent stops suggesting that song, in any release, there. Songs the user does neither
+with are only excluded for as long as the panel stays open. `/feedback/added` may be sent twice
+for the same song; it answers `404` for a song it doesn't know.

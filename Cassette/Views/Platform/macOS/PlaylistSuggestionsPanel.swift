@@ -137,6 +137,8 @@ struct PlaylistSuggestionsPanel: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    // The agent's reason can be longer than the row; the full line is a hover away.
+                    .help(subtitle(suggestion))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
