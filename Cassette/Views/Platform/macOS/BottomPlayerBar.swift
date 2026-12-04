@@ -76,8 +76,12 @@ struct BottomPlayerBar: View {
             if isLiveStream {
                 Spacer(minLength: 0)
             } else {
-                thinScrubber
-                    .frame(maxWidth: .infinity)
+                HStack(spacing: CassetteSpacing.s) {
+                    timeLabel(isScrubbing ? localScrubPosition : (playerState?.position ?? 0))
+                    thinScrubber
+                        .frame(maxWidth: .infinity)
+                    timeLabel(playerState?.duration ?? 0)
+                }
             }
 
             // Everything that acts on the current song sits together on the right, next to volume.
@@ -176,6 +180,25 @@ struct BottomPlayerBar: View {
     }
 
     // MARK: - Scrubber
+
+    /// Elapsed or total time beside the progress bar. Empty without a song, or before the duration is known.
+    @ViewBuilder
+    private func timeLabel(_ seconds: Double) -> some View {
+        if !noTrack, let duration = playerState?.duration, duration > 0 {
+            Text(Self.playerTime(seconds, longest: duration))
+                .font(.cassetteCaption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .fixedSize()
+        }
+    }
+
+    /// `m:ss`, or `h:mm:ss` when the song runs an hour or more, so both labels use one format.
+    static func playerTime(_ seconds: Double, longest: Double) -> String {
+        let clamped = seconds.isFinite ? max(0, seconds) : 0
+        let duration = Duration.seconds(Int(clamped))
+        let pattern: Duration.TimeFormatStyle.Pattern = longest >= 3600 ? .hourMinuteSecond : .minuteSecond
+        return duration.formatted(.time(pattern: pattern))
+    }
 
     private var thinScrubber: some View {
         ProgressSlider(
