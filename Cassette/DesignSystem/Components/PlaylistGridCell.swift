@@ -55,7 +55,7 @@ struct PlaylistGridCell: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text("\(playlist.songCount) tracks")
+                Text(PlaylistSubtitle.text(for: playlist))
                     .font(.cassetteCaption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
