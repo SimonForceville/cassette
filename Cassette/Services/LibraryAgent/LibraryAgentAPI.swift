@@ -59,13 +59,15 @@ nonisolated struct LibraryAgentCandidate: Decodable, Sendable, Hashable, Identif
     let year: Int?
     let coverUrl: URL?
     let source: String?
+    /// Albums: "album", "ep", "single" or "compile".
+    let recordType: String?
     let availability: Availability
     /// The library's own ids when `availability` is `inLibrary`.
     let navidromeAlbumId: String?
     let navidromeSongIds: [String]?
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, title, artist, album, year, coverUrl, source, availability, navidromeAlbumId, navidromeSongIds
+        case id, kind, title, artist, album, year, coverUrl, source, recordType, availability, navidromeAlbumId, navidromeSongIds
     }
 
     init(from decoder: any Decoder) throws {
@@ -79,13 +81,14 @@ nonisolated struct LibraryAgentCandidate: Decodable, Sendable, Hashable, Identif
         // A malformed cover URL loses the cover, not the candidate.
         coverUrl = (try? c.decodeIfPresent(String.self, forKey: .coverUrl)).flatMap { $0.flatMap(URL.init(string:)) }
         source = try c.decodeIfPresent(String.self, forKey: .source)
+        recordType = try c.decodeIfPresent(String.self, forKey: .recordType)
         availability = (try? c.decodeIfPresent(Availability.self, forKey: .availability)) ?? .new
         navidromeAlbumId = try c.decodeIfPresent(String.self, forKey: .navidromeAlbumId)
         navidromeSongIds = try c.decodeIfPresent([String].self, forKey: .navidromeSongIds)
     }
 
     init(id: String, kind: Kind, title: String, artist: String, album: String? = nil, year: Int? = nil,
-         coverUrl: URL? = nil, source: String? = nil, availability: Availability = .new,
+         coverUrl: URL? = nil, source: String? = nil, recordType: String? = nil, availability: Availability = .new,
          navidromeAlbumId: String? = nil, navidromeSongIds: [String]? = nil) {
         self.id = id
         self.kind = kind
@@ -95,6 +98,7 @@ nonisolated struct LibraryAgentCandidate: Decodable, Sendable, Hashable, Identif
         self.year = year
         self.coverUrl = coverUrl
         self.source = source
+        self.recordType = recordType
         self.availability = availability
         self.navidromeAlbumId = navidromeAlbumId
         self.navidromeSongIds = navidromeSongIds

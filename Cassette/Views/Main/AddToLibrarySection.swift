@@ -168,9 +168,7 @@ private struct CandidateRow: View {
     @Environment(\.pushHomeDestination) private var pushHomeDestination
 
     private var subtitle: String {
-        var parts = [candidate.artist, candidate.album ?? String(localized: "Album")]
-        if let year = candidate.year { parts.append(String(year)) }
-        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+        AddToLibraryViewModel.subtitle(for: candidate)
     }
 
     private var openableAlbumId: String? {

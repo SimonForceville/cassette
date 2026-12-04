@@ -18,8 +18,26 @@ final class AddToLibraryViewModel {
         case failed(String)
     }
 
-    /// The agent returns at most this many; the view never shows more.
-    static let maxCandidates = 3
+    /// The agent returns up to 3 tracks, then up to 3 albums; the view never shows more.
+    static let maxCandidates = 6
+
+    /// A candidate's second line: "Artist · Album" for a track, "Artist · EP · 2004" for an album.
+    nonisolated static func subtitle(for candidate: LibraryAgentCandidate) -> String {
+        var parts = [candidate.artist]
+        switch candidate.kind {
+        case .track:
+            parts.append(candidate.album ?? "")
+        case .album:
+            switch candidate.recordType?.lowercased() {
+            case "ep": parts.append(String(localized: "EP"))
+            case "single": parts.append(String(localized: "Single"))
+            case "compile", "compilation": parts.append(String(localized: "Compilation"))
+            default: parts.append(String(localized: "Album"))
+            }
+        }
+        if let year = candidate.year { parts.append(String(year)) }
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 
     private(set) var phase: Phase = .idle
 

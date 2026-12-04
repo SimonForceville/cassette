@@ -81,17 +81,31 @@ struct AddToLibraryViewModelTests {
         #expect(model.phase == .idle)
     }
 
-    @Test func atMostThreeCandidatesAreKept() async throws {
+    @Test func tracksAndAlbumsAreBothKept() async throws {
         let stub = AgentStub()
-        let items = (1...5).map { #"{"id":"c\#($0)","kind":"track","title":"T\#($0)","artist":"A"}"# }.joined(separator: ",")
-        stub.reply(200, #"{"candidates":[\#(items)]}"#)
+        // The agent sends up to 3 tracks, then up to 3 albums.
+        let tracks = (1...3).map { #"{"id":"t\#($0)","kind":"track","title":"T\#($0)","artist":"A"}"# }
+        let albums = (1...4).map { #"{"id":"a\#($0)","kind":"album","title":"L\#($0)","artist":"A"}"# }
+        stub.reply(200, #"{"candidates":[\#((tracks + albums).joined(separator: ","))]}"#)
         let model = AddToLibraryViewModel()
         await model.find(query: "t", service: try await makeService(stub))
         guard case .results(let candidates) = model.phase else {
             Issue.record("no results")
             return
         }
-        #expect(candidates.count == 3)
+        #expect(candidates.count == 6)
+        #expect(candidates.filter { $0.kind == .album }.count == 3)
+    }
+
+    @Test func subtitlesNameTheAlbumOrTheReleaseType() {
+        let track = LibraryAgentCandidate(id: "t", kind: .track, title: "Song", artist: "Artist", album: "Record")
+        let bareTrack = LibraryAgentCandidate(id: "t2", kind: .track, title: "Song", artist: "Artist")
+        let ep = LibraryAgentCandidate(id: "a", kind: .album, title: "Record", artist: "Artist", year: 2004, recordType: "ep")
+        let album = LibraryAgentCandidate(id: "a2", kind: .album, title: "Record", artist: "Artist")
+        #expect(AddToLibraryViewModel.subtitle(for: track) == "Artist · Record")
+        #expect(AddToLibraryViewModel.subtitle(for: bareTrack) == "Artist")
+        #expect(AddToLibraryViewModel.subtitle(for: ep) == "Artist · EP · 2004")
+        #expect(AddToLibraryViewModel.subtitle(for: album) == "Artist · Album")
     }
 }
 
