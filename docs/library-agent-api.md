@@ -40,5 +40,9 @@ working), `message`?; acquisitions add `landed` / `total`
 and, once the server has the songs, `navidromeAlbumId` / `navidromeSongIds`; playlist jobs
 add `playlistId` and `name` when done. An acquisition can stay `queued` for hours.
 
+**Playlist comment**: the agent may say which song a playlist was built from in the playlist's
+comment on the music server, as one of its ` · ` separated parts: `like <artist> - <title>`.
+Cassette shows that part as the playlist's seed and ignores the rest of the comment.
+
 **Bad match**: Cassette removes the song from the playlist through the Subsonic API first,
 then reports it, so the agent leaves it out when it rebuilds or extends that playlist.
