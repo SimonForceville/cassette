@@ -54,21 +54,27 @@ nonisolated struct SongsDisplay: Sendable {
     var columns: [SongColumnValues]
     /// First row index for each title initial.
     let letterIndex: [String: Int]
+    /// Title-order positions of the raw list this was built from, for reuse by the next ordering.
+    var ranks: [Int]? = nil
 
     static let empty = SongsDisplay(songs: [], columns: [], letterIndex: [:])
 
     /// Sorts and maps `raw`, applying ratings set from this app that the copy predates. Pure, so
-    /// callers run it off the main actor.
-    static func make(from raw: [Song], sort: SongTableSort, ratings: [String: Int] = [:]) -> SongsDisplay {
+    /// callers run it off the main actor. Pass `titleRanks` from an earlier call on the same
+    /// `raw` (they are returned in `ranks`) to skip the expensive part.
+    static func make(from raw: [Song], sort: SongTableSort, ratings: [String: Int] = [:], titleRanks: [Int]? = nil) -> SongsDisplay {
+        let ranks = titleRanks ?? SongTableSort.titleRanks(raw)
         let values = raw.map { SongColumnValues(song: $0, ratingOverride: ratings[$0.id]) }
-        let ordered = sort.sorted(raw, values: values)
-        let songs = ordered.map { DisplayableSong(from: $0.0) }
+        let order = sort.order(raw, values: values, titleRanks: ranks)
+        let songs = order.map { DisplayableSong(from: raw[$0]) }
         var letterIndex: [String: Int] = [:]
         for (index, song) in songs.enumerated() {
             let letter = alphabetFirstLetter(of: song.title)
             if letterIndex[letter] == nil { letterIndex[letter] = index }
         }
-        return SongsDisplay(songs: songs, columns: ordered.map(\.1), letterIndex: letterIndex)
+        var display = SongsDisplay(songs: songs, columns: order.map { values[$0] }, letterIndex: letterIndex)
+        display.ranks = ranks
+        return display
     }
 }
 

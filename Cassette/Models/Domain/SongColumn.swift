@@ -153,74 +153,78 @@ nonisolated struct SongTableSort: Hashable, Sendable, RawRepresentable {
             : SongTableSort(key: key, ascending: key.defaultAscending)
     }
 
-    /// Orders `songs`, keeping each song's column values alongside. Songs missing the value sort
-    /// last in either direction; ties fall back to the title so the order is stable.
-    func sorted(_ songs: [Song], values: [SongColumnValues]) -> [(Song, SongColumnValues)] {
-        let pairs = Array(zip(songs, values))
-        switch key {
-        case .title, .artist:
-            // The menu's orderings, unchanged (sortName, artist-then-title).
-            let base = (key == .title ? SongSort.title : SongSort.artist)
-            let byId = Dictionary(pairs.map { ($0.0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let ordered = base.sorted(songs).compactMap { byId[$0.id] }
-            return ascending ? ordered : ordered.reversed()
-        default:
-            break
-        }
+    /// Each song's position in title order (`SongSort.title`: sortName, then title). The one
+    /// expensive step of any ordering — a locale-aware compare per pair — so callers compute it
+    /// once per library copy and pass it to `order`.
+    static func titleRanks(_ songs: [Song]) -> [Int] {
+        let keys = songs.map { $0.sortName ?? $0.title }
+        let order = keys.indices.sorted { keys[$0].localizedStandardCompare(keys[$1]) == .orderedAscending }
+        var ranks = [Int](repeating: 0, count: songs.count)
+        for (rank, index) in order.enumerated() { ranks[index] = rank }
+        return ranks
+    }
+
+    /// Positions of `songs` in this ordering. Songs missing the value sort last in either
+    /// direction; ties fall back to title order. Text columns are ranked over their distinct
+    /// values first, so the sort itself compares integers only.
+    func order(_ songs: [Song], values: [SongColumnValues], titleRanks: [Int]) -> [Int] {
         let asc = ascending
-        func titleOrder(_ a: (Song, SongColumnValues), _ b: (Song, SongColumnValues)) -> Bool {
-            (a.0.sortName ?? a.0.title).localizedStandardCompare(b.0.sortName ?? b.0.title) == .orderedAscending
+        let indices = Array(songs.indices)
+        /// Rank of each distinct non-empty string, locale-aware; empty strings get nil.
+        func textRanks(_ strings: [String]) -> [Int?] {
+            let distinct = Array(Set(strings.filter { !$0.isEmpty }))
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            let rank = Dictionary(uniqueKeysWithValues: distinct.enumerated().map { ($1, $0) })
+            return strings.map { rank[$0] }
         }
-        func compareText(_ x: String, _ y: String) -> ComparisonResult? {
-            if x.isEmpty != y.isEmpty { return x.isEmpty ? .orderedDescending : .orderedAscending } // empty last
-            if x.isEmpty { return nil }
-            let r = x.localizedStandardCompare(y)
-            if r == .orderedSame { return nil }
-            return asc ? r : (r == .orderedAscending ? .orderedDescending : .orderedAscending)
-        }
-        func compareNumber(_ x: Double?, _ y: Double?) -> ComparisonResult? {
-            switch (x, y) {
-            case (nil, nil): return nil
-            case (nil, _): return .orderedDescending
-            case (_, nil): return .orderedAscending
-            case let (x?, y?):
-                if x == y { return nil }
-                return (x < y) == asc ? .orderedAscending : .orderedDescending
-            }
-        }
-        func value(_ v: Int?) -> Double? { v.map(Double.init) }
-        func zeroless(_ v: Int) -> Double? { v > 0 ? Double(v) : nil }
-        let key = self.key
-        return pairs.sorted { a, b in
-            let (va, vb) = (a.1, b.1)
-            let result: ComparisonResult?
-            switch key {
-            case .album:
-                // Within an album, disc and track order (always first to last), not titles.
-                if let r = compareText(va.albumSortKey, vb.albumSortKey) {
-                    result = r
-                } else if a.0.albumId != b.0.albumId {
-                    // Same name, different albums: keep each album's tracks together.
-                    result = (a.0.albumId ?? "") < (b.0.albumId ?? "") ? .orderedAscending : .orderedDescending
-                } else {
-                    let ta = ((a.0.discNumber ?? 1), (a.0.track ?? 0)), tb = ((b.0.discNumber ?? 1), (b.0.track ?? 0))
-                    result = ta == tb ? nil : (ta < tb ? .orderedAscending : .orderedDescending)
+        /// Sorts by `primary` (nil last, either direction), then `secondary` ascending, then title.
+        func sort(_ primary: [Double?], secondary: [Double]? = nil) -> [Int] {
+            indices.sorted { a, b in
+                switch (primary[a], primary[b]) {
+                case (nil, nil): break
+                case (nil, _): return false
+                case (_, nil): return true
+                case let (x?, y?): if x != y { return (x < y) == asc }
                 }
-            case .genre: result = compareText(va.genre, vb.genre)
-            case .mood: result = compareText(va.mood, vb.mood)
-            case .year: result = compareNumber(value(va.year), value(vb.year))
-            case .rating: result = compareNumber(zeroless(va.rating), zeroless(vb.rating))
-            case .plays: result = compareNumber(zeroless(va.plays), zeroless(vb.plays))
-            case .lastPlayed: result = compareNumber(va.lastPlayed?.timeIntervalSince1970, vb.lastPlayed?.timeIntervalSince1970)
-            case .added: result = compareNumber(va.added?.timeIntervalSince1970, vb.added?.timeIntervalSince1970)
-            case .bpm: result = compareNumber(value(va.bpm), value(vb.bpm))
-            case .energy: result = compareNumber(value(va.energy.rank), value(vb.energy.rank))
-            case .valence: result = compareNumber(value(va.valence.rank), value(vb.valence.rank))
-            case .format: result = compareNumber(zeroless(va.quality), zeroless(vb.quality))
-            case .title, .artist: result = nil
+                if let secondary, secondary[a] != secondary[b] { return secondary[a] < secondary[b] }
+                return titleRanks[a] < titleRanks[b]
             }
-            if let result { return result == .orderedAscending }
-            return titleOrder(a, b)
+        }
+        func numbers(_ f: (SongColumnValues) -> Int?) -> [Double?] { values.map { f($0).map(Double.init) } }
+        func positive(_ f: (SongColumnValues) -> Int) -> [Double?] { values.map { let v = f($0); return v > 0 ? Double(v) : nil } }
+        func ranked(_ strings: [String]) -> [Double?] { textRanks(strings).map { $0.map(Double.init) } }
+
+        switch key {
+        case .title:
+            return indices.sorted { asc ? titleRanks[$0] < titleRanks[$1] : titleRanks[$0] > titleRanks[$1] }
+        case .artist:
+            // Artist then title, the whole order flipped for descending (as the menu always did).
+            let artist = textRanks(songs.map { $0.artist ?? "" }).map { $0 ?? -1 }
+            return indices.sorted { a, b in
+                let ka = (artist[a], titleRanks[a]), kb = (artist[b], titleRanks[b])
+                return asc ? ka < kb : ka > kb
+            }
+        case .album:
+            // Within an album, disc and track order (always first to last). Albums sharing a
+            // name are kept apart by id.
+            let names = textRanks(values.map(\.albumSortKey))
+            let ids = textRanks(songs.map { $0.albumId ?? "" })
+            let primary: [Double?] = indices.map { i in
+                names[i].map { Double($0) * 1_000_000 + Double(ids[i] ?? 0) }
+            }
+            let tracks = songs.map { Double(($0.discNumber ?? 1) * 10_000 + ($0.track ?? 0)) }
+            return sort(primary, secondary: tracks)
+        case .genre: return sort(ranked(values.map(\.genre)))
+        case .mood: return sort(ranked(values.map(\.mood)))
+        case .year: return sort(numbers(\.year))
+        case .rating: return sort(positive(\.rating))
+        case .plays: return sort(positive(\.plays))
+        case .lastPlayed: return sort(values.map { $0.lastPlayed?.timeIntervalSince1970 })
+        case .added: return sort(values.map { $0.added?.timeIntervalSince1970 })
+        case .bpm: return sort(numbers(\.bpm))
+        case .energy: return sort(numbers(\.energy.rank))
+        case .valence: return sort(numbers(\.valence.rank))
+        case .format: return sort(positive(\.quality))
         }
     }
 }

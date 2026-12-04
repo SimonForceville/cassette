@@ -173,6 +173,8 @@ struct SongsListView: View {
             // Rows are selected by position; once the list under them changes (a refresh landed,
             // the sort moved) those positions name other songs.
             .onChange(of: vm.listRevision) { selectedRows = [] }
+            // A new ordering starts at its top, not wherever the old one was scrolled to.
+            .onChange(of: songSort) { proxy.scrollTo(Self.topRowId, anchor: .top) }
             .refreshable { await vm.load(sort: songSort, force: true) }
             .bulkDownloadConfirmation(trackCount: downloadWarningCount, isPresented: $showDownloadWarning) {
                 Task { await vm.downloadAll() }
@@ -201,6 +203,8 @@ struct SongsListView: View {
     /// Play and Shuffle as two equal capsules, the list's own header rather than a copy of the
     /// album and playlist ones: those take their colours from a cover, and this list has none.
     /// Download-all keeps its icon-only button at the end, in the same accent tint.
+    private static let topRowId = "songs-list-top"
+
     @ViewBuilder
     private func playShuffleHeader(_ vm: SongsListViewModel, _ songs: [DisplayableSong]) -> some View {
         HStack(spacing: CassetteSpacing.m) {
@@ -251,6 +255,9 @@ struct SongsListView: View {
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
         .padding(.vertical, CassetteSpacing.s)
+        // The list's top, for scrolling back to it when the ordering changes. Only this row has
+        // an explicit id (see the note on the song rows).
+        .id(Self.topRowId)
 
         // Progress is counted by a @Query keyed on the server id, so it can only be shown once
         // the active server is known.

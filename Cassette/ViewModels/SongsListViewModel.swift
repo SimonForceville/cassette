@@ -46,6 +46,8 @@ final class SongsListViewModel {
     /// Which cached list `rawSongs` is, or nil while it is a partial or uncached one.
     private var rawKey: SongsCacheKey?
     private var rawGeneration: Int?
+    /// Title-order positions of `rawSongs` for the copy `generation`, reused by every re-sort.
+    private var titleRanks: (generation: Int, ranks: [Int])?
     /// Identifies the latest `load`; an older one that wakes up after an `await` bails out.
     private var loadGeneration = 0
     /// Identifies the latest display computation, for the same reason.
@@ -277,9 +279,13 @@ final class SongsListViewModel {
             publish(cached)
             return
         }
+        let ranks = titleRanks?.generation == generation && generation != nil ? titleRanks?.ranks : nil
+        let started = ContinuousClock.now
         let display = await Task.detached(priority: .userInitiated) {
-            SongsDisplay.make(from: raw, sort: sort, ratings: ratings)
+            SongsDisplay.make(from: raw, sort: sort, ratings: ratings, titleRanks: ranks)
         }.value
+        Logger.library.info("All Songs: ordered \(raw.count, privacy: .public) songs by \(sort.rawValue, privacy: .public) in \((ContinuousClock.now - started).formatted(.units(allowed: [.milliseconds])), privacy: .public)")
+        if let generation, let ranks = display.ranks { titleRanks = (generation, ranks) }
         // A newer recompute (a sort change mid-load, say) owns the screen.
         guard serial == displaySerial else { return }
         if let key, let generation {
