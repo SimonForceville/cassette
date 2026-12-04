@@ -53,7 +53,7 @@ struct ShowInPlaylistsSheet: View {
             guard vm == nil, let container else { return }
             let newVM = ShowInPlaylistsViewModel(song: song, index: container.playlistMembership)
             vm = newVM
-            await newVM.load()
+            await newVM.load(isOnline: container.serverState.isOnline)
         }
     }
 
@@ -118,6 +118,19 @@ struct ShowInPlaylistsSheet: View {
     private func open(_ playlist: PlaylistMembership) {
         container?.showInPlaylists.dismiss()
         postNavigateToPlaylist(playlistId: playlist.id, name: playlist.name, coverArtId: playlist.coverArt)
+    }
+}
+
+/// Presents the sheet for whichever song `presenter.song` names. Applied once, at the macOS root.
+struct ShowInPlaylistsPresentation: ViewModifier {
+    let presenter: ShowInPlaylistsPresenter?
+
+    func body(content: Content) -> some View {
+        // Read in `body`, so Observation re-renders this modifier when a menu sets the song.
+        let song = presenter?.song
+        content.sheet(item: Binding(get: { song }, set: { presenter?.song = $0 })) { song in
+            ShowInPlaylistsSheet(song: song)
+        }
     }
 }
 

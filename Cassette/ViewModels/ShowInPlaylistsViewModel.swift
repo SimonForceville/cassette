@@ -36,10 +36,17 @@ final class ShowInPlaylistsViewModel {
         self.index = index
     }
 
-    func load() async {
+    /// `isOnline` false answers from the saved index only, marked stale, instead of waiting for requests
+    /// that cannot succeed to time out.
+    func load(isOnline: Bool = true) async {
         isLoading = true
         defer { isLoading = false }
-        if let saved = await index.cached(containing: song.id) { result = saved }
+        let saved = await index.cached(containing: song.id)
+        guard isOnline else {
+            result = MembershipResult(playlists: saved?.playlists ?? [], asOf: saved?.asOf, isStale: true)
+            return
+        }
+        if let saved { result = saved }
         let songId = song.id
         result = await index.playlists(containing: songId, progress: { [weak self] done, total in
             guard let self else { return }

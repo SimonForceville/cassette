@@ -135,6 +135,28 @@ struct PlaylistMembershipIndexTests {
         #expect(result.asOf != nil)
     }
 
+    @Test("An empty list over a non-empty index keeps the index and answers stale")
+    func emptyListKeepsIndex() async {
+        let server = standardServer()
+        let index = makeIndex(server)
+        _ = await index.playlists(containing: "s1")
+        server.remove("p1"); server.remove("p2"); server.remove("p3")
+        let result = await index.playlists(containing: "s1")
+        #expect(result.isStale)
+        #expect(result.playlists.map(\.name) == ["Chill", "Road trip"])
+    }
+
+    @Test("A playlist that comes back without songs while its count says otherwise keeps its old entry")
+    func emptyDetailKeepsEntry() async {
+        let server = standardServer()
+        let index = makeIndex(server)
+        _ = await index.playlists(containing: "s1")
+        server.set("p2", name: "Chill", songs: [], changed: later, songCount: 4)
+        let result = await index.playlists(containing: "s1")
+        #expect(result.isStale == false)
+        #expect(result.playlists.map(\.name) == ["Chill", "Road trip"])
+    }
+
     @Test("A second lookup with nothing changed lists once and fetches nothing")
     func warmLookup() async {
         let server = standardServer()

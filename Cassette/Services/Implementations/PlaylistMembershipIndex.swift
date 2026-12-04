@@ -151,6 +151,13 @@ actor PlaylistMembershipIndex {
         }
 
         let old = snapshot(for: server)?.playlists ?? [:]
+        // Empty-success guard, as in `PageCache`: a captive proxy answers 200 with nothing. An empty list
+        // never wipes a non-empty index; the rare user who really deleted every playlist sees the old
+        // answer until the next lookup that lists something.
+        if listed.isEmpty && !old.isEmpty {
+            Logger.playlist.error("PlaylistMembershipIndex: empty playlist list over a non-empty index, keeping the index")
+            return false
+        }
         var kept: [String: Entry] = [:]
         var toFetch: [Playlist] = []
         for playlist in listed {
@@ -183,7 +190,9 @@ actor PlaylistMembershipIndex {
             }
             for _ in 0..<Self.maxConcurrentFetches { addNext() }
             while let (playlist, detail) = await group.next() {
-                if let detail {
+                // A playlist that lists songs but comes back without any is a bad answer, not an empty
+                // playlist: treat it like a failed fetch.
+                if let detail, !(detail.entry ?? []).isEmpty || playlist.songCount == 0 {
                     fetched[playlist.id] = Entry(
                         id: playlist.id,
                         name: playlist.name,

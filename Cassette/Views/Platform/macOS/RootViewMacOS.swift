@@ -34,13 +34,7 @@ struct RootViewMacOS: View {
 
     /// The sheet any song menu opens through `AppContainer.showInPlaylists`.
     private func presentations(_ content: some View) -> some View {
-        content
-            .sheet(item: Binding(
-                get: { container?.showInPlaylists.song },
-                set: { container?.showInPlaylists.song = $0 }
-            )) { song in
-                ShowInPlaylistsSheet(song: song)
-            }
+        content.modifier(ShowInPlaylistsPresentation(presenter: container?.showInPlaylists))
     }
 
     private var mainContent: some View {

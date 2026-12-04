@@ -6,7 +6,7 @@ Branch: feat/show-in-playlists (from main) · Worktree: main · Plan: none · Up
 playlists that contain the song; clicking one opens it.
 
 ## Current state
-Implemented and building (macOS and iOS, no new warnings): `PlaylistMembershipIndex` (14 tests passing), `ShowInPlaylistsPresenter` + `ShowInPlaylistsViewModel`, `ShowInPlaylistsSheet` (presented from `RootViewMacOS`), `ShowInPlaylistsButton` in the song context menu (`SongContextMenuItems`), the queue row menu, the bottom player bar and the full player ⋯ menus. Not yet checked by hand in the running app.
+Implemented and building (macOS and iOS, no new warnings): `PlaylistMembershipIndex` (16 tests passing, full CassetteTests suite green), `ShowInPlaylistsPresenter` + `ShowInPlaylistsViewModel`, `ShowInPlaylistsSheet` (presented from `RootViewMacOS`), `ShowInPlaylistsButton` in the song context menu (`SongContextMenuItems`), the queue row menu, the bottom player bar and the full player ⋯ menus. Review fixes: empty-success guards (an empty list or an empty playlist body whose count says otherwise never wipes the index), offline answers from the saved index without network, the root sheet presented through an observing modifier. Not yet checked by hand in the running app.
 
 ## Decisions (with reasons)
 - Local index in Cassette over the plain Subsonic API, not a library-agent endpoint. Subsonic and
@@ -24,6 +24,10 @@ Implemented and building (macOS and iOS, no new warnings): `PlaylistMembershipIn
   can open it without threading callbacks. Navigation uses `postNavigateToPlaylist`.
 - Smart playlists can't be told apart (SwiftSonic exposes no `readonly`/`validUntil`); their
   membership is as fresh as their last server-side evaluation, same as in Navidrome's own UI.
+- Empty answers are distrusted, as in `PageCache`: a captive proxy answers 200 with nothing. Cost: a
+  user who deletes every playlist keeps seeing the old answer (stale) until a list returns something.
+- Offline (`serverState.isOnline` false) the sheet answers from the saved index without requests,
+  so it never waits for a timeout.
 
 ## Open questions
 - None.
