@@ -13,10 +13,17 @@ struct DetailHeroView<Accessory: View>: View {
     let secondaryLine: String?
     /// Label and value rows under the lines above; empty for a page that has none.
     var facts: [DetailFact] = []
+    /// Set for a page whose title can be changed: a double-click on the title edits it in place,
+    /// Return or a click elsewhere saves, Escape leaves it as it was.
+    var onRename: ((String) -> Void)? = nil
     let primaryAction: () -> Void
     let secondaryAction: () -> Void
     /// More buttons after Play and Shuffle, in the same row.
     @ViewBuilder let accessory: () -> Accessory
+
+    @State private var isRenaming = false
+    @State private var draftTitle = ""
+    @FocusState private var titleFieldFocused: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 32) {
@@ -50,9 +57,7 @@ struct DetailHeroView<Accessory: View>: View {
     private var metadataSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(title)
-                    .font(.system(size: 28, weight: .bold))
-                    .lineLimit(2)
+                titleView
 
                 if let primaryLine {
                     Text(primaryLine)
@@ -109,6 +114,53 @@ struct DetailHeroView<Accessory: View>: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .frame(height: CassetteMacOSLayout.heroCoverArtSize)
+    }
+}
+
+extension DetailHeroView {
+    private static var titleFont: Font { .system(size: 28, weight: .bold) }
+
+    @ViewBuilder
+    fileprivate var titleView: some View {
+        if isRenaming {
+            TextField("Name", text: $draftTitle)
+                .textFieldStyle(.plain)
+                .font(Self.titleFont)
+                .focused($titleFieldFocused)
+                .onAppear { titleFieldFocused = true }
+                .onSubmit { commitRename() }
+                .onExitCommand { isRenaming = false }
+                // A click anywhere else saves, as in Finder.
+                .onChange(of: titleFieldFocused) { _, focused in
+                    if !focused { commitRename() }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                .padding(.leading, -6)
+        } else if onRename != nil {
+            Text(title)
+                .font(Self.titleFont)
+                .lineLimit(2)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    draftTitle = title
+                    isRenaming = true
+                }
+                .help("Double-click to rename")
+        } else {
+            Text(title)
+                .font(Self.titleFont)
+                .lineLimit(2)
+        }
+    }
+
+    /// Runs once per edit: Return removes the field, which also takes its focus away.
+    private func commitRename() {
+        guard isRenaming else { return }
+        isRenaming = false
+        let name = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty, name != title { onRename?(name) }
     }
 }
 

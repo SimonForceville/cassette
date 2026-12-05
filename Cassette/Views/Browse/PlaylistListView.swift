@@ -13,6 +13,7 @@ struct PlaylistListView: View {
     @Environment(\.appContainer) private var container
     @State private var viewModel: PlaylistListViewModel?
     @State private var showCreateSheet = false
+    @State private var showDescribeSheet = false
     #if os(macOS)
     @Environment(\.pushHomeDestination) private var pushHomeDestination
     @State private var selectedPlaylistIds: Set<String> = []
@@ -62,18 +63,19 @@ struct PlaylistListView: View {
                 }
             }
             ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showCreateSheet = true
-                } label: {
-                    Image(systemName: "plus")
-                        .foregroundStyle(Color.cassetteAccent)
-                }
-                .disabled(container?.serverState.isOnline != true)
+                createButton
             }
         }
         .sheet(isPresented: $showCreateSheet) {
             CreatePlaylistSheet { _ in
                 Task { await viewModel?.load() }
+            }
+        }
+        .sheet(isPresented: $showDescribeSheet) {
+            if let container {
+                DescribePlaylistSheet(agentName: container.libraryAgentService.displayName) { prompt in
+                    container.playlistFromSong.start(prompt: prompt)
+                }
             }
         }
         .task(id: container?.serverState.isOnline) {
@@ -96,6 +98,45 @@ struct PlaylistListView: View {
         // An undo or redo changed a playlist's songs, so its song count and duration here are stale.
         .onReceive(NotificationCenter.default.publisher(for: .cassettePlaylistContentsChanged)) { _ in
             Task { await viewModel?.load() }
+        }
+        // Renamed on its own page: without this the list kept showing the old name.
+        .onReceive(NotificationCenter.default.publisher(for: .cassettePlaylistRenamed)) { _ in
+            Task { await viewModel?.load() }
+        }
+    }
+
+    /// "+": a new empty playlist. With a library agent set up it opens a menu that also offers a
+    /// playlist the agent builds from a description.
+    @ViewBuilder
+    private var createButton: some View {
+        let isOnline = container?.serverState.isOnline == true
+        if let agent = container?.libraryAgentService, agent.isConfigured {
+            Menu {
+                Button {
+                    showCreateSheet = true
+                } label: {
+                    Label("New Playlist…", systemImage: "plus")
+                }
+                Button {
+                    showDescribeSheet = true
+                } label: {
+                    Label("Playlist from a Description…", systemImage: "wand.and.stars")
+                }
+            } label: {
+                Image(systemName: "plus")
+                    .foregroundStyle(Color.cassetteAccent)
+            }
+            .menuIndicator(.hidden)
+            .disabled(!isOnline)
+            .accessibilityLabel("New Playlist")
+        } else {
+            Button {
+                showCreateSheet = true
+            } label: {
+                Image(systemName: "plus")
+                    .foregroundStyle(Color.cassetteAccent)
+            }
+            .disabled(!isOnline)
         }
     }
 

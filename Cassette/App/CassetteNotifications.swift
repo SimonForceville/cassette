@@ -65,6 +65,16 @@ func postPlaylistContentsChanged(playlistId: String) {
     )
 }
 
+/// A playlist was renamed on the server. The playlist list observes this to reload, so the new name is
+/// there on return; before, the list kept the old name until the app was restarted.
+func postPlaylistRenamed(playlistId: String) {
+    NotificationCenter.default.post(
+        name: .cassettePlaylistRenamed,
+        object: nil,
+        userInfo: ["playlistId": playlistId]
+    )
+}
+
 extension Notification.Name {
     static let cassetteTogglePlayPause = Notification.Name("cassette.togglePlayPause")
     static let cassetteSkipNext = Notification.Name("cassette.skipNext")
@@ -88,6 +98,7 @@ extension Notification.Name {
     static let cassetteNavigateToPlaylist = Notification.Name("cassetteNavigateToPlaylist")
     static let cassettePlaylistDeleted    = Notification.Name("cassette.playlistDeleted")
     static let cassettePlaylistContentsChanged = Notification.Name("cassette.playlistContentsChanged")
+    static let cassettePlaylistRenamed    = Notification.Name("cassette.playlistRenamed")
     /// Back / Forward through the macOS detail column. Posted by the Go menu (⌘[ / ⌘]) and by
     /// `MouseBackForward`; the macOS root view owns the navigation path.
     static let cassetteNavigateBack       = Notification.Name("cassette.navigateBack")

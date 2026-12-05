@@ -58,6 +58,12 @@ nonisolated struct LibraryAgentClient: Sendable {
                                 request("POST", ["playlists", "from-song"], body: body, config: config)).jobId
     }
 
+    /// Asks for a playlist described in words ("soft morning jazz"); returns the job to follow.
+    func playlistFromPrompt(_ prompt: String, config: LibraryAgentConfig) async throws -> String {
+        try await decode(LibraryAgentJobStarted.self,
+                         request("POST", ["playlists", "from-prompt"], body: ["prompt": prompt], config: config)).jobId
+    }
+
     func job(id: String, config: LibraryAgentConfig) async throws -> LibraryAgentJob {
         try await decode(LibraryAgentJob.self, request("GET", ["jobs", id], config: config))
     }

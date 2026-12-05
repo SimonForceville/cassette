@@ -317,7 +317,7 @@ struct EditPlaylistSheet: View {
         let songsChanged = editSongs.map(\.id) != songs.map(\.id)
 
         if !trimmedName.isEmpty && trimmedName != currentName.trimmingCharacters(in: .whitespacesAndNewlines) {
-            try? await c.playlistService.renamePlaylist(id: playlistId, newName: trimmedName)
+            try? await PlaylistRenamer.rename(playlistId: playlistId, to: trimmedName, container: c)
         }
         // Atomic full-list replace — the SINGLE track-mutation path (reorder + multi-select remove). The
         // replace carries only playlistId + songIds: the name is preserved (omitted), comment is NOT a param.

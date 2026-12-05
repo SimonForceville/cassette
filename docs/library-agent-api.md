@@ -23,6 +23,7 @@ something already in the library, and `503` while the music server is unreachabl
 | `GET /candidates?q=<text>&limit=3` | | `{ "candidates": [Candidate] }`: up to `limit` tracks, then up to `limit` albums |
 | `POST /acquisitions` | `{ "candidateId" }` | `202 { "jobId", "state" }`; the same candidate twice gives the same job |
 | `POST /playlists/from-song` | `{ "songId", "size"? }` (1–100) | `202 { "jobId", "state" }` |
+| `POST /playlists/from-prompt` | `{ "prompt" }` (up to 500 characters) | `202 { "jobId", "state" }` |
 | `GET /jobs/<id>` | | `Job` |
 | `GET /jobs?kind=acquisition&active=1` | | `{ "jobs": [Job] }` |
 | `POST /playlists/<playlistId>/keep` | | `204`: the playlist no longer expires |
@@ -41,6 +42,18 @@ something already in the library, and `503` while the music server is unreachabl
 working), `message`?; acquisitions add `landed` / `total`
 and, once the server has the songs, `navidromeAlbumId` / `navidromeSongIds`; playlist jobs
 add `playlistId` and `name` when done. An acquisition can stay `queued` for hours.
+
+**Playlist from a description** ("Playlist from a Description…" behind the + on the Playlists
+screen): `prompt` is what the user typed ("soft morning jazz with female vocals"). It is one
+request, not a conversation: the agent takes the most likely reading and never asks back. The job
+is a playlist job like the one from a song; when it is `done`, `message` may carry one short line
+about the result (what the list is, what the agent had to relax), which Cassette shows under
+"Created <name>". When no playlist came out of it the job is `failed` and `message` says why;
+Cassette shows it as is. An agent without this endpoint answers `404`.
+
+**Keeping a playlist**: Cassette posts `/playlists/<id>/keep` for every playlist the user asked the
+agent to build, and again when the user renames a playlist: a renamed playlist is one they took
+over, so it must not expire. `404` (not one of the agent's playlists) is ignored.
 
 **Playlist comment**: the agent may say which song a playlist was built from in the playlist's
 comment on the music server, as one of its ` · ` separated parts: `like <artist> - <title>`.

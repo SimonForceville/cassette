@@ -95,6 +95,43 @@ struct PlaylistFromSongCoordinatorTests {
         #expect(rig.coordinator.activeCount == 0)
     }
 
+    @Test func aDescriptionIsPostedPolledKeptAndReportedWithTheAgentsNote() async throws {
+        let rig = try await makeRig(steps: [
+            (200, jobJSON("running")),
+            (200, jobJSON("done", extra: #","playlistId":"p2","name":"Cool Jazz","message":"Low energy was relaxed.""#)),
+        ])
+        await rig.coordinator.start(prompt: "soft morning jazz").value
+
+        let start = try #require(rig.stub.requests.first)
+        #expect(start.url?.path() == "/api/v1/playlists/from-prompt")
+        let body = try JSONSerialization.jsonObject(with: try #require(start.httpBody)) as? [String: Any]
+        #expect(body?["prompt"] as? String == "soft morning jazz")
+        #expect(rig.recorder.events == [
+            .startedFromPrompt,
+            .created(playlistId: "p2", name: "Cool Jazz", note: "Low energy was relaxed."),
+        ])
+        #expect(rig.keeps == ["/api/v1/playlists/p2/keep"])
+        #expect(rig.recorder.refreshed == ["p2"])
+    }
+
+    @Test func aDescriptionTheAgentCannotFollowReportsItsAnswer() async throws {
+        let rig = try await makeRig(steps: [
+            (200, jobJSON("failed", extra: #","message":"No tracks fit those words.""#)),
+        ])
+        await rig.coordinator.start(prompt: "polka").value
+
+        #expect(rig.recorder.events == [.startedFromPrompt, .failed("No tracks fit those words.")])
+        #expect(rig.keeps.isEmpty)
+    }
+
+    @Test func anAgentWithoutTheEndpointSaysSoInsteadOfForgotten() async throws {
+        let rig = try await makeRig(start: (404, #"{"error":{"code":"not_found","message":"Not found."}}"#), steps: [])
+        await rig.coordinator.start(prompt: "soft morning jazz").value
+
+        #expect(rig.recorder.events == [.failed("The library agent can't build playlists from a description yet.")])
+        #expect(rig.jobPolls == 0)
+    }
+
     @Test func aFailedJobReportsItsMessageAndKeepsNothing() async throws {
         let rig = try await makeRig(steps: [
             (200, jobJSON("failed", extra: #","message":"No similar songs found""#)),

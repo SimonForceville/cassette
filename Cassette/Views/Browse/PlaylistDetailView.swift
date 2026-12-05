@@ -751,7 +751,7 @@ struct PlaylistDetailView: View {
         let songsChanged = editSongs.map(\.id) != originalSongs.map(\.id)
 
         if !trimmedName.isEmpty && trimmedName != currentName.trimmingCharacters(in: .whitespacesAndNewlines) {
-            try? await c.playlistService.renamePlaylist(id: playlistId, newName: trimmedName)
+            try? await PlaylistRenamer.rename(playlistId: playlistId, to: trimmedName, container: c)
         }
         // Atomic full-list replace — the single track-mutation path (reorder + multi-select remove).
         if songsChanged {

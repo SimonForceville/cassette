@@ -44,6 +44,18 @@ struct PinServiceArtistTests {
         #expect(stored.first?.displayName == "Portishead")
     }
 
+    @Test("Renaming a pinned item updates the name the pin shows; an unpinned one is left alone")
+    func renameUpdatesThePin() throws {
+        let (service, container) = try makeService()
+        try pinArtist(service, id: "42", name: "Portishead")
+
+        service.updateDisplayName(itemType: .artist, itemId: "42", newName: "Beak>")
+        service.updateDisplayName(itemType: .artist, itemId: "nope", newName: "Nobody")
+
+        let stored = try ModelContext(container).fetch(FetchDescriptor<PinnedItem>())
+        #expect(stored.map(\.displayName) == ["Beak>"])
+    }
+
     @Test("An artist and an album sharing a server id are separate pins")
     func artistAndAlbumDoNotCollide() throws {
         let (service, _) = try makeService()
