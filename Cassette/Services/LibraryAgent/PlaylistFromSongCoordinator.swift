@@ -6,19 +6,22 @@
 import Foundation
 import OSLog
 
-/// What the user should hear about while a playlist is being built from a song.
+/// What the user should hear about while the agent builds a playlist, from a song or from a description.
 nonisolated enum PlaylistFromSongEvent: Equatable, Sendable {
     /// The agent accepted the request and is working on it.
     case started(songTitle: String)
-    /// The playlist exists on the music server.
-    case created(playlistId: String, name: String)
+    /// The same, for a playlist described in words.
+    case startedFromPrompt
+    /// The playlist exists on the music server. `note` is what the agent said about it, if anything
+    /// (a description it could only partly follow, say).
+    case created(playlistId: String, name: String, note: String? = nil)
     /// The agent is taking longer than the app will wait; the playlist may still turn up later.
     case stillWorking
     case failed(String)
 }
 
-/// Builds playlists from a song with the library agent: starts the job, polls it until it finishes,
-/// keeps the playlist, and reports each step.
+/// Builds playlists with the library agent, from a song or from a description in words: starts the
+/// job, polls it until it finishes, keeps the playlist, and reports each step.
 ///
 /// The app owns one of these, so a poll survives the context menu that started it. Each request gets
 /// its own task, and a task ends as soon as its job does. Nothing here touches the toast, the
@@ -40,6 +43,16 @@ final class PlaylistFromSongCoordinator {
     private let report: (PlaylistFromSongEvent) -> Void
 
     private var tasks: [UUID: Task<Void, Never>] = [:]
+
+    /// What a playlist is built from.
+    private enum Seed {
+        case song(id: String, title: String)
+        case prompt(String)
+
+        var isPrompt: Bool {
+            if case .prompt = self { true } else { false }
+        }
+    }
 
     /// Requests still being polled.
     var activeCount: Int { tasks.count }
@@ -64,24 +77,45 @@ final class PlaylistFromSongCoordinator {
     /// the request does; the app ignores it, tests await it.
     @discardableResult
     func start(songId: String, songTitle: String) -> Task<Void, Never> {
+        start(.song(id: songId, title: songTitle))
+    }
+
+    /// Starts building a playlist the user described in words ("soft morning jazz") and returns at
+    /// once, like `start(songId:songTitle:)`.
+    @discardableResult
+    func start(prompt: String) -> Task<Void, Never> {
+        start(.prompt(prompt))
+    }
+
+    private func start(_ seed: Seed) -> Task<Void, Never> {
         let key = UUID()
         let task = Task { [weak self] in
-            await self?.run(songId: songId, songTitle: songTitle)
+            await self?.run(seed)
             self?.tasks[key] = nil
         }
         tasks[key] = task
         return task
     }
 
-    private func run(songId: String, songTitle: String) async {
+    private func run(_ seed: Seed) async {
         let jobId: String
         do {
-            jobId = try await agent.playlistFromSong(songId: songId)
+            switch seed {
+            case .song(let id, _): jobId = try await agent.playlistFromSong(songId: id)
+            case .prompt(let prompt): jobId = try await agent.playlistFromPrompt(prompt)
+            }
+        } catch LibraryAgentError.notFound where seed.isPrompt {
+            // Not "the agent forgot this item": an agent that predates the endpoint answers 404 too.
+            report(.failed(String(localized: "The library agent can't build playlists from a description yet.")))
+            return
         } catch {
             fail(with: error)
             return
         }
-        report(.started(songTitle: songTitle))
+        switch seed {
+        case .song(_, let title): report(.started(songTitle: title))
+        case .prompt: report(.startedFromPrompt)
+        }
 
         // Counted in polls rather than measured on a clock, so the wait is the same however the
         // sleeping is done.
@@ -133,11 +167,16 @@ final class PlaylistFromSongCoordinator {
         }
         await refreshPlaylists(playlistId)
         let trimmed = job.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        report(.created(playlistId: playlistId, name: trimmed.isEmpty ? String(localized: "Playlist") : trimmed))
+        let note = job.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        report(.created(
+            playlistId: playlistId,
+            name: trimmed.isEmpty ? String(localized: "Playlist") : trimmed,
+            note: note.isEmpty ? nil : note
+        ))
     }
 
     private func fail(with error: any Error) {
-        Logger.integrations.error("[AGENT] playlist from song failed: \(error.localizedDescription, privacy: .public)")
+        Logger.integrations.error("[AGENT] building a playlist failed: \(error.localizedDescription, privacy: .public)")
         report(.failed(error.localizedDescription))
     }
 

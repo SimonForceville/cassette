@@ -72,6 +72,18 @@ struct LibraryAgentClientTests {
         #expect(body?["size"] as? Int == 40)
     }
 
+    @Test func aPlaylistFromADescriptionPostsThePrompt() async throws {
+        let stub = AgentStub()
+        stub.reply(202, #"{"jobId":"j7","state":"running"}"#)
+        let id = try await stub.client.playlistFromPrompt("soft morning jazz", config: config)
+        #expect(id == "j7")
+        let request = try #require(stub.requests.first)
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.path() == "/api/v1/playlists/from-prompt")
+        let body = try JSONSerialization.jsonObject(with: try #require(request.httpBody)) as? [String: Any]
+        #expect(body?["prompt"] as? String == "soft morning jazz")
+    }
+
     @Test func jobsDecodeUnknownStatesWithoutFailing() async throws {
         let stub = AgentStub()
         stub.reply(200, #"{"id":"j1","kind":"acquisition","state":"teleporting","landed":3,"total":10}"#)

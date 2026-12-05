@@ -6,15 +6,18 @@
 import Foundation
 
 extension ToastService {
-    /// Says what happened to a playlist being built from a song. `agentName` is the user's name for
+    /// Says what happened to a playlist the agent is building. `agentName` is the user's name for
     /// their library agent.
     func show(_ event: PlaylistFromSongEvent, agentName: String) {
         switch event {
         case .started(let songTitle):
             show(String(localized: "\(agentName) is building a playlist from \(songTitle)…"), style: .info, duration: 4.0)
-        case .created(let playlistId, let name):
+        case .startedFromPrompt:
+            show(String(localized: "\(agentName) is building your playlist…"), style: .info, duration: 4.0)
+        case .created(let playlistId, let name, let note):
             showConfirmation(
                 String(localized: "Created \(name)"),
+                subtitle: note,
                 action: .navigateToPlaylist(id: playlistId, name: name, coverArtId: nil)
             )
         case .stillWorking:

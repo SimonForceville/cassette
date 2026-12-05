@@ -138,6 +138,7 @@ struct PlaylistDetailMacOS: View {
                 primaryLine: vm.owner,
                 secondaryLine: songs.isEmpty ? nil : String(localized: "\(songs.count) tracks"),
                 facts: songs.isEmpty ? [] : vm.summary.facts(),
+                onRename: canEditDetails ? { newName in Task { await rename(to: newName) } } : nil,
                 primaryAction: {
                     Task { try? await container?.playerService.play(tracks: songs, startIndex: 0, source: source) }
                 },
@@ -263,21 +264,31 @@ struct PlaylistDetailMacOS: View {
         }
     }
 
-    private func saveEdit(name newName: String, description: String) async {
+    /// Name and description can be edited: online, with the playlist loaded. The pencil and the
+    /// double-click on the title follow the same rule.
+    private var canEditDetails: Bool {
+        vm?.isOffline != true && container?.serverState.isOnline == true && vm?.playlistDetail != nil
+    }
+
+    private func rename(to newName: String) async {
         guard let c = container else { return }
         let trimmedName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty, trimmedName != (vm?.name ?? name) else { return }
+        do {
+            try await PlaylistRenamer.rename(playlistId: playlistId, to: trimmedName, container: c)
+            vm?.name = trimmedName
+        } catch {
+            Logger.playlist.warning("PlaylistDetailMacOS: rename failed: \(error)")
+            c.toastService.showError("Failed to rename playlist")
+        }
+    }
+
+    private func saveEdit(name newName: String, description: String) async {
+        guard let c = container else { return }
         let trimmedDesc = description.trimmingCharacters(in: .whitespacesAndNewlines)
         let originalDesc = (vm?.playlistDetail?.comment ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if !trimmedName.isEmpty && trimmedName != (vm?.name ?? name) {
-            do {
-                try await c.playlistService.renamePlaylist(id: playlistId, newName: trimmedName)
-                vm?.name = trimmedName
-            } catch {
-                Logger.playlist.warning("PlaylistDetailMacOS: rename failed: \(error)")
-                c.toastService.showError("Failed to rename playlist")
-            }
-        }
+        await rename(to: newName)
 
         if trimmedDesc != originalDesc {
             do {
@@ -419,7 +430,7 @@ struct PlaylistDetailMacOS: View {
                     .cassetteGlassButton(size: 28)
             }
             .buttonStyle(.borderless)
-            .disabled(vm?.isOffline == true || container?.serverState.isOnline != true || vm?.playlistDetail == nil)
+            .disabled(!canEditDetails)
             .help("Edit Playlist")
         }
         .cassetteSharedBackgroundVisibility(.hidden)
@@ -503,18 +514,31 @@ private struct PlaylistEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editName: String = ""
     @State private var editDescription: String = ""
+    @FocusState private var nameFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Edit Playlist")
                 .font(.title3.weight(.semibold))
 
-            Form {
+            // Not a grouped Form: that right-aligns its fields, and a right-aligned field does not
+            // draw a trailing space until the next letter, so a typed space looked swallowed.
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Name")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                 TextField("Name", text: $editName)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($nameFocused)
+                Text("Description")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 6)
                 TextField("Description", text: $editDescription, axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
                     .lineLimit(3...6)
             }
-            .formStyle(.grouped)
+            .labelsHidden()
 
             HStack {
                 Spacer()
@@ -530,10 +554,11 @@ private struct PlaylistEditSheet: View {
             }
         }
         .padding(24)
-        .frame(minWidth: 340)
+        .frame(minWidth: 380)
         .onAppear {
             editName = initialName
             editDescription = initialDescription
+            nameFocused = true
         }
     }
 }

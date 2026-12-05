@@ -31,4 +31,6 @@ protocol PinServiceProtocol: AnyObject {
     func currentPinnedCount() -> Int
     /// Updates the stored cover art ID for a pinned item. No-op if not pinned.
     func updateCoverArtId(itemType: PinnedItemType, itemId: String, newCoverArtId: String?)
+    /// Updates the stored name of a pinned item after a rename. No-op if not pinned.
+    func updateDisplayName(itemType: PinnedItemType, itemId: String, newName: String)
 }

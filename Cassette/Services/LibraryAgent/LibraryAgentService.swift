@@ -63,6 +63,10 @@ final class LibraryAgentService {
         try await client.playlistFromSong(songId: songId, config: requireConfig())
     }
 
+    func playlistFromPrompt(_ prompt: String) async throws -> String {
+        try await client.playlistFromPrompt(prompt, config: requireConfig())
+    }
+
     func job(id: String) async throws -> LibraryAgentJob {
         try await client.job(id: id, config: requireConfig())
     }

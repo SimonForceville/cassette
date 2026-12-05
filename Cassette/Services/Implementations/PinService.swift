@@ -122,6 +122,20 @@ final class PinService: PinServiceProtocol {
         Logger.pin.debug("Updated coverArtId for \(itemType.rawValue, privacy: .public) \(itemId, privacy: .public) → \(newCoverArtId ?? "<nil>", privacy: .public)")
     }
 
+    /// A pinned item was renamed: the sidebar and Home draw the name stored with the pin.
+    func updateDisplayName(itemType: PinnedItemType, itemId: String, newName: String) {
+        let compositeId = "\(itemType.rawValue):\(itemId)"
+        var descriptor = FetchDescriptor<PinnedItem>(
+            predicate: #Predicate<PinnedItem> { $0.id == compositeId }
+        )
+        descriptor.fetchLimit = 1
+        guard let item = try? modelContext.fetch(descriptor).first, item.displayName != newName else { return }
+        item.displayName = newName
+        try? modelContext.save()
+        let ws = widgetSyncService
+        Task { await ws?.syncPinned() }
+    }
+
     // MARK: - Reorder
 
     func reorder(items: [PinnedItem]) {
