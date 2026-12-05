@@ -15,6 +15,11 @@ Implemented and unit-tested; macOS build is clean. Not yet seen in the running a
 - Tests: `CassetteTests/PlaylistFolderTests.swift` (store, sectioning, view model).
 - iOS was not compiled. Folder editing is macOS only; the shared pieces carry no macOS-only API outside `#if os(macOS)`.
 
+- Checked in the test VM (2026-12-05), list and grid: "New Folder…" from the + menu, "Move to Folder" for one
+  playlist and for a shift-selected range, the folder section with its count, collapse by clicking the header,
+  and dragging a playlist onto a collapsed folder's header. Not checked there: rename and delete of a folder,
+  "Remove from Folder", dragging back out onto "Playlists", the collapsed state after a relaunch, iOS.
+
 ## Decisions (with reasons)
 - Storage is UserDefaults under `cassette.playlistFolders.<serverId>`, JSON-encoded: Subsonic has no folders, and a SwiftData model would force a schema migration for a few small values. The store is the only type that knows, so a synced store can replace it.
 - A playlist is in at most one folder; inside a folder the server's order is kept (not the order added), so layout switches never reorder anything.
