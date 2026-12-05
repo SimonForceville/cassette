@@ -20,6 +20,8 @@ struct PlaylistListView: View {
     @State private var selectionAnchor: String?
     @State private var pendingDelete: Set<String>?
     @FocusState private var isCollectionFocused: Bool
+    /// The folder-naming sheet: a new folder (with the playlists to move into it) or a rename.
+    @State private var folderNameRequest: FolderNameRequest?
     /// Which playlists have a local copy, for the multi-delete "and downloads" choice.
     @Query private var downloadedPlaylists: [DownloadedPlaylist]
     #endif
@@ -78,6 +80,20 @@ struct PlaylistListView: View {
                 }
             }
         }
+        #if os(macOS)
+        .sheet(item: $folderNameRequest) { request in
+            switch request {
+            case .create(let ids):
+                PlaylistFolderNameSheet(title: "New Folder", confirmLabel: "Create") { name in
+                    createFolder(named: name, moving: ids)
+                }
+            case .rename(let id, let currentName):
+                PlaylistFolderNameSheet(title: "Rename Folder", confirmLabel: "Rename", initialName: currentName) { name in
+                    renameFolder(id, to: name)
+                }
+            }
+        }
+        #endif
         .task(id: container?.serverState.isOnline) {
             guard let svc = container?.libraryService else { return }
             if viewModel == nil { viewModel = PlaylistListViewModel(libraryService: svc) }
@@ -106,10 +122,39 @@ struct PlaylistListView: View {
     }
 
     /// "+": a new empty playlist. With a library agent set up it opens a menu that also offers a
-    /// playlist the agent builds from a description.
+    /// playlist the agent builds from a description. On macOS it is always a menu, because it also
+    /// creates folders.
     @ViewBuilder
     private var createButton: some View {
         let isOnline = container?.serverState.isOnline == true
+        #if os(macOS)
+        Menu {
+            Button {
+                showCreateSheet = true
+            } label: {
+                Label("New Playlist…", systemImage: "plus")
+            }
+            if let agent = container?.libraryAgentService, agent.isConfigured {
+                Button {
+                    showDescribeSheet = true
+                } label: {
+                    Label("Playlist from a Description…", systemImage: "wand.and.stars")
+                }
+            }
+            Divider()
+            Button {
+                folderNameRequest = .create(moving: [])
+            } label: {
+                Label("New Folder…", systemImage: "folder.badge.plus")
+            }
+        } label: {
+            Image(systemName: "plus")
+                .foregroundStyle(Color.cassetteAccent)
+        }
+        .menuIndicator(.hidden)
+        .disabled(!isOnline)
+        .accessibilityLabel("New Playlist")
+        #else
         if let agent = container?.libraryAgentService, agent.isConfigured {
             Menu {
                 Button {
@@ -138,6 +183,7 @@ struct PlaylistListView: View {
             }
             .disabled(!isOnline)
         }
+        #endif
     }
 
     @ViewBuilder
@@ -195,13 +241,7 @@ struct PlaylistListView: View {
                         }
                     }
                 }
-                // Label the server playlists only when there's a derived section above to tell them apart
-                // from — on its own the header would just repeat the screen title.
-                if vm.visibleBestOfPlaylists.isEmpty {
-                    serverPlaylistRows(vm)
-                } else if !vm.visiblePlaylists.isEmpty {
-                    Section("Playlists") { serverPlaylistRows(vm) }
-                }
+                serverPlaylistSections(vm)
             }
             .listStyle(.plain)
             .miniPlayerBottomMargin()
@@ -211,13 +251,47 @@ struct PlaylistListView: View {
             }
             #if os(macOS)
             .modifier(selectionChrome(vm))
+            .environment(\.playlistFolderActions, folderActions(vm))
             #endif
         }
     }
 
+    /// The server playlists: one section per folder (header only while collapsed), then the ones in
+    /// no folder.
     @ViewBuilder
-    private func serverPlaylistRows(_ vm: PlaylistListViewModel) -> some View {
-        ForEach(vm.visiblePlaylists) { playlist in
+    private func serverPlaylistSections(_ vm: PlaylistListViewModel) -> some View {
+        let layout = vm.folderLayout
+        ForEach(layout.sections) { section in
+            Section {
+                if !section.folder.isCollapsed {
+                    serverPlaylistRows(vm, section.playlists)
+                }
+            } header: {
+                folderHeader(section, store: vm.folderStore)
+            }
+        }
+        // Label the ungrouped playlists only when there's a section above to tell them apart
+        // from (the derived one, or a folder) — on its own the header would just repeat the
+        // screen title.
+        if vm.visibleBestOfPlaylists.isEmpty && layout.sections.isEmpty {
+            serverPlaylistRows(vm, layout.ungrouped)
+        } else if !vm.visiblePlaylists.isEmpty {
+            // Shown even when every playlist sits in a folder, so it stays a drop target for
+            // taking playlists back out.
+            Section {
+                serverPlaylistRows(vm, layout.ungrouped)
+            } header: {
+                Text("Playlists")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .playlistFolderDropTarget(dropHandler(into: nil, store: vm.folderStore))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func serverPlaylistRows(_ vm: PlaylistListViewModel, _ playlists: [Playlist]) -> some View {
+        ForEach(playlists) { playlist in
             #if os(macOS)
             // No NavigationLink: a click selects, a double-click opens (see PlaylistSelection).
             OnlinePlaylistRow(
@@ -260,31 +334,30 @@ struct PlaylistListView: View {
                         gridSectionHeader("Made For You")
                     }
                 }
-                Section {
-                    ForEach(vm.visiblePlaylists) { playlist in
-                        #if os(macOS)
-                        PlaylistGridCell(
-                            playlist: playlist,
-                            zoomNamespace: zoomNamespace,
-                            onActionCompleted: { Task { await vm.load() } }
-                        )
-                        .selectablePlaylistCell(id: playlist.id)
-                        #else
-                        NavigationLink(value: HomeDestination.playlist(playlist)) {
-                            PlaylistGridCell(
-                                playlist: playlist,
-                                zoomNamespace: zoomNamespace,
-                                onActionCompleted: { Task { await vm.load() } }
-                            )
+                let layout = vm.folderLayout
+                ForEach(layout.sections) { section in
+                    Section {
+                        if !section.folder.isCollapsed {
+                            ForEach(section.playlists) { playlist in
+                                gridCell(vm, playlist)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        #endif
+                    } header: {
+                        folderHeader(section, store: vm.folderStore)
+                            .padding(.top, CassetteSpacing.s)
+                    }
+                }
+                Section {
+                    ForEach(layout.ungrouped) { playlist in
+                        gridCell(vm, playlist)
                     }
                 } header: {
                     // Same rule as the list: the header earns its place only when there is a
-                    // derived section above to tell these apart from.
-                    if !vm.visibleBestOfPlaylists.isEmpty, !vm.visiblePlaylists.isEmpty {
+                    // derived section or a folder above to tell these apart from.
+                    if (!vm.visibleBestOfPlaylists.isEmpty || !layout.sections.isEmpty), !vm.visiblePlaylists.isEmpty {
                         gridSectionHeader("Playlists")
+                            .contentShape(Rectangle())
+                            .playlistFolderDropTarget(dropHandler(into: nil, store: vm.folderStore))
                     }
                 }
             }
@@ -306,6 +379,71 @@ struct PlaylistListView: View {
         .miniPlayerBottomMargin()
         #else
         .modifier(selectionChrome(vm))
+        .environment(\.playlistFolderActions, folderActions(vm))
+        #endif
+    }
+
+    @ViewBuilder
+    private func gridCell(_ vm: PlaylistListViewModel, _ playlist: Playlist) -> some View {
+        #if os(macOS)
+        PlaylistGridCell(
+            playlist: playlist,
+            zoomNamespace: zoomNamespace,
+            onActionCompleted: { Task { await vm.load() } }
+        )
+        .selectablePlaylistCell(id: playlist.id)
+        #else
+        NavigationLink(value: HomeDestination.playlist(playlist)) {
+            PlaylistGridCell(
+                playlist: playlist,
+                zoomNamespace: zoomNamespace,
+                onActionCompleted: { Task { await vm.load() } }
+            )
+        }
+        .buttonStyle(.plain)
+        #endif
+    }
+
+    // MARK: - Folders
+
+    private func folderHeader(_ section: PlaylistFolderLayout.Section, store: PlaylistFolderStore?) -> some View {
+        let folder = section.folder
+        return PlaylistFolderHeader(
+            name: folder.name,
+            count: section.playlists.count,
+            isCollapsed: folder.isCollapsed,
+            onToggle: { withAnimation { store?.setCollapsed(!folder.isCollapsed, for: folder.id) } },
+            onRename: renameAction(for: folder),
+            onDelete: deleteAction(for: folder, store: store),
+            onDropPlaylists: dropHandler(into: folder.id, store: store)
+        )
+    }
+
+    /// Folder editing is macOS-only for now; elsewhere these are nil and the header offers nothing.
+    private func renameAction(for folder: PlaylistFolder) -> (() -> Void)? {
+        #if os(macOS)
+        return { folderNameRequest = .rename(id: folder.id, currentName: folder.name) }
+        #else
+        return nil
+        #endif
+    }
+
+    private func deleteAction(for folder: PlaylistFolder, store: PlaylistFolderStore?) -> (() -> Void)? {
+        #if os(macOS)
+        return { withAnimation { store?.delete(folder.id) } }
+        #else
+        return nil
+        #endif
+    }
+
+    /// Playlists dropped on a folder's header move into it; on the "Playlists" header (nil) they
+    /// move out of their folder.
+    private func dropHandler(into folderId: UUID?, store: PlaylistFolderStore?) -> (([String]) -> Void)? {
+        #if os(macOS)
+        guard let store else { return nil }
+        return { ids in withAnimation { store.move(playlistIds: ids, toFolder: folderId) } }
+        #else
+        return nil
         #endif
     }
 
@@ -330,7 +468,9 @@ struct PlaylistListView: View {
     // MARK: - Selection (macOS)
 
     private func selectionChrome(_ vm: PlaylistListViewModel) -> PlaylistSelectionChrome {
-        let ordered = vm.visiblePlaylists.map(\.id)
+        // What is on screen, not everything visible: a collapsed folder's playlists must not take
+        // part in ⌘A or in a ⇧-click range.
+        let ordered = vm.onScreenPlaylists.map(\.id)
         let context = PlaylistSelectionContext(
             selected: selectedPlaylistIds,
             click: { id in
@@ -424,6 +564,31 @@ struct PlaylistListView: View {
             container.toastService.showError(String(localized: "Couldn't delete \(failed) of \(ids.count) playlists. Please try again."))
         }
     }
+
+    // MARK: - Folders (macOS)
+
+    /// What the cells' context menus can do with folders; nil until a server is known.
+    private func folderActions(_ vm: PlaylistListViewModel) -> PlaylistFolderActions? {
+        guard let store = vm.folderStore else { return nil }
+        return PlaylistFolderActions(
+            folders: store.folders,
+            move: { ids, folderId in
+                withAnimation { store.move(playlistIds: ids, toFolder: folderId) }
+            },
+            newFolder: { ids in folderNameRequest = .create(moving: ids) }
+        )
+    }
+
+    private func createFolder(named name: String, moving ids: Set<String>) {
+        guard let store = viewModel?.folderStore, let folder = store.createFolder(name: name) else { return }
+        if !ids.isEmpty {
+            withAnimation { store.move(playlistIds: ids, toFolder: folder.id) }
+        }
+    }
+
+    private func renameFolder(_ id: UUID, to name: String) {
+        viewModel?.folderStore?.rename(id, to: name)
+    }
     #endif
 
     // MARK: - Filter plumbing
@@ -437,6 +602,7 @@ struct PlaylistListView: View {
     private func syncFilter() {
         let server = container?.serverState.activeServer
         viewModel?.applyFilter(hiddenKinds: server?.hiddenPlaylistKindSet ?? [], serverId: server?.id)
+        viewModel?.applyFolders(serverId: server?.id)
     }
 
     private func clearFilter() {
@@ -452,6 +618,22 @@ struct PlaylistListView: View {
     }
 }
 
+#if os(macOS)
+/// What the folder-naming sheet is for.
+private enum FolderNameRequest: Identifiable {
+    /// A new folder; the playlists are moved into it once it exists (none from the "+" menu).
+    case create(moving: Set<String>)
+    case rename(id: UUID, currentName: String)
+
+    var id: String {
+        switch self {
+        case .create: "create"
+        case .rename(let id, _): id.uuidString
+        }
+    }
+}
+#endif
+
 // MARK: - Online playlist row
 
 private struct OnlinePlaylistRow: View {
@@ -462,6 +644,7 @@ private struct OnlinePlaylistRow: View {
     @Environment(\.appContainer) private var container
     #if os(macOS)
     @Environment(\.playlistSelection) private var playlistSelection
+    @Environment(\.playlistFolderActions) private var folderActions
     #endif
     @Environment(ArtworkImageCache.self) private var artworkImageCache
     @State private var coverImage: PlatformImage?
@@ -533,12 +716,23 @@ private struct OnlinePlaylistRow: View {
     private func withSelectionMenu(_ content: some View) -> some View {
         #if os(macOS)
         if let playlistSelection, playlistSelection.isPartOfMultiSelection(playlist.id) {
-            content.contextMenu { PlaylistSelectionMenu(context: playlistSelection) }
+            content.contextMenu { PlaylistSelectionMenu(context: playlistSelection, folders: folderActions) }
         } else {
             singlePlaylistMenu(content)
         }
         #else
         singlePlaylistMenu(content)
+        #endif
+    }
+
+    /// The folder items of this playlist's own menu (macOS only: no screen sets the actions elsewhere).
+    private var folderMenuItems: (() -> AnyView)? {
+        #if os(macOS)
+        guard let folderActions else { return nil }
+        let id = playlist.id
+        return { AnyView(PlaylistFolderMenuItems(ids: [id], actions: folderActions)) }
+        #else
+        return nil
         #endif
     }
 
@@ -556,7 +750,8 @@ private struct OnlinePlaylistRow: View {
                     guard let container else { return [] }
                     let detail = try await container.libraryService.playlist(id: playlist.id)
                     return (detail.entry ?? []).map { DisplayableSong(from: $0) }
-                }
+                },
+                additionalItems: folderMenuItems
             )
     }
 }

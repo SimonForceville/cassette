@@ -196,6 +196,15 @@ SectionHeader("Recent Albums")
 
 ---
 
+### `PlaylistFolderHeader`
+
+Header row of a playlist folder on the Playlists screen: disclosure chevron, folder icon, name and
+playlist count. A click anywhere on it shows or hides the folder's playlists. Its context menu
+(Rename, Delete Folder) appears only for the actions the screen passes in, and on macOS it is a drop
+target for playlists dragged from the same screen. `PlaylistFolderMenuItems` adds "Move to Folder"
+to a playlist's context menu, and `PlaylistFolderNameSheet` asks for a folder name (one left-aligned
+field, not a grouped `Form`).
+
 ## Adding a new component
 
 1. Create `DesignSystem/Components/MyComponent.swift` with the MPL-2.0 header.

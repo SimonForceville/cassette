@@ -20,6 +20,7 @@ struct PlaylistGridCell: View {
     @Environment(\.appContainer) private var container
     #if os(macOS)
     @Environment(\.playlistSelection) private var playlistSelection
+    @Environment(\.playlistFolderActions) private var folderActions
     #endif
     @Environment(ArtworkImageCache.self) private var artworkImageCache
     @State private var coverImage: PlatformImage?
@@ -93,12 +94,23 @@ struct PlaylistGridCell: View {
     private func withSelectionMenu(_ content: some View) -> some View {
         #if os(macOS)
         if let playlistSelection, playlistSelection.isPartOfMultiSelection(playlist.id) {
-            content.contextMenu { PlaylistSelectionMenu(context: playlistSelection) }
+            content.contextMenu { PlaylistSelectionMenu(context: playlistSelection, folders: folderActions) }
         } else {
             singlePlaylistMenu(content)
         }
         #else
         singlePlaylistMenu(content)
+        #endif
+    }
+
+    /// The folder items of this playlist's own menu (macOS only: no screen sets the actions elsewhere).
+    private var folderMenuItems: (() -> AnyView)? {
+        #if os(macOS)
+        guard let folderActions else { return nil }
+        let id = playlist.id
+        return { AnyView(PlaylistFolderMenuItems(ids: [id], actions: folderActions)) }
+        #else
+        return nil
         #endif
     }
 
@@ -116,7 +128,8 @@ struct PlaylistGridCell: View {
                     guard let container else { return [] }
                     let detail = try await container.libraryService.playlist(id: playlist.id)
                     return (detail.entry ?? []).map { DisplayableSong(from: $0) }
-                }
+                },
+                additionalItems: folderMenuItems
             )
     }
 }

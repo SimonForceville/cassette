@@ -14,14 +14,28 @@ final class PlaylistListViewModel {
     var error: UserFacingError?
 
     private let libraryService: any LibraryServiceProtocol
+    private let userDefaults: UserDefaults
+
+    /// The folders of the active server; nil until a server is known.
+    private(set) var folderStore: PlaylistFolderStore?
+    private var folderServerId: UUID?
 
     /// Playlist kinds the user has hidden on this server. Pushed in from the persisted per-server
     /// filter rather than owned here, so the view model stays a plain view of what was fetched.
     var hiddenKinds: Set<PlaylistKind> = []
     private var classifier = PlaylistClassifier(moodPlaylistIds: [])
 
-    init(libraryService: any LibraryServiceProtocol) {
+    init(libraryService: any LibraryServiceProtocol, userDefaults: UserDefaults = .standard) {
         self.libraryService = libraryService
+        self.userDefaults = userDefaults
+    }
+
+    /// Points the folders at a server. A no-op for the server already in use, so a filter change
+    /// does not rebuild the store.
+    func applyFolders(serverId: UUID?) {
+        guard serverId != folderServerId else { return }
+        folderServerId = serverId
+        folderStore = serverId.map { PlaylistFolderStore(serverId: $0.uuidString, userDefaults: userDefaults) }
     }
 
     /// Points the filter at a server: its hidden kinds, and the mood ids cached for it.
@@ -61,6 +75,14 @@ final class PlaylistListViewModel {
         return playlists.filter { !hiddenKinds.contains(classifier.kind(of: $0)) }
     }
 
+    /// The visible playlists split into folders and the rest.
+    var folderLayout: PlaylistFolderLayout {
+        PlaylistFolderLayout.make(playlists: visiblePlaylists, folders: folderStore?.folders ?? [])
+    }
+
+    /// The playlists actually on screen, top to bottom: collapsed folders contribute none.
+    var onScreenPlaylists: [Playlist] { folderLayout.onScreen }
+
     /// The derived best-of entries, or none when that kind is hidden. No per-item work: they are
     /// all one kind by construction.
     var visibleBestOfPlaylists: [ArtistBestOf] {
@@ -85,6 +107,8 @@ final class PlaylistListViewModel {
         error = nil
         do {
             playlists = try await libraryService.playlists()
+            // Only after a successful load: a failed one must not look like "every playlist is gone".
+            folderStore?.prune(existing: Set(playlists.map(\.id)))
         } catch {
             self.error = UserFacingError.from(error)
         }
