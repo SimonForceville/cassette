@@ -12,16 +12,21 @@ import SwiftSonic
 /// endpoint throws. @MainActor rather than an actor: the app module compiles with default MainActor
 /// isolation, so its unannotated service protocols are MainActor-isolated.
 @MainActor
-private final class LibraryStub: LibraryServiceProtocol {
+final class LibraryStub: LibraryServiceProtocol {
     private let served: [Playlist]
     private let starred: Starred2
+    /// When set, `playlists()` throws it, to stand for an unreachable server.
+    var playlistsFailure: (any Error)?
 
     init(playlists: [Playlist], starred: Starred2) {
         self.served = playlists
         self.starred = starred
     }
 
-    func playlists() async throws -> [Playlist] { served }
+    func playlists() async throws -> [Playlist] {
+        if let playlistsFailure { throw playlistsFailure }
+        return served
+    }
     func getStarred2() async throws -> Starred2 { starred }
 
     func artists() async throws -> [ArtistIndex] { throw URLError(.unknown) }
