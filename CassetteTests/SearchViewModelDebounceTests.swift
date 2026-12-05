@@ -149,7 +149,7 @@ struct SearchViewModelDebounceTests {
     func emptyQueryClearsWithoutRequest() async throws {
         let stub = SearchLibraryStub()
         let vm = SearchViewModel(libraryService: stub, serverState: onlineState())
-        vm.searchResults = try JSONDecoder().decode(SearchResult3.self, from: Data("{}".utf8))
+        vm.searchResults = LibrarySearchResults()
         vm.searchError = .unexpected
         vm.isSearching = true
 
