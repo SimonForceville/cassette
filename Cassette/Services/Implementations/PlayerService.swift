@@ -50,6 +50,16 @@ actor PlayerService: PlayerServiceProtocol {
     private var pendingRestoreInfo: (seekTime: Double, pause: Bool)?
     /// Source of the currently playing track; kept for repeat-one replay.
     private var currentSource: MediaSource?
+    /// Tracks seeks the engine may have lost or failed, so a seek never leaves the player silent.
+    /// See `SeekRecovery` for what goes wrong in the engine and how this answers it.
+    private var seekRecovery = SeekRecovery()
+    /// Fires once per seek handed to the engine (or held back for a starting stream) to catch one that never
+    /// takes effect. Replaced by the next seek or stream start, cancelled by pause and stop.
+    private var seekWatchdogTask: Task<Void, Never>?
+    /// How long a seek may go without playback moving past it before the stream is restarted at the target.
+    /// Generous on purpose: a slow link legitimately takes several seconds to open a ranged request, and a
+    /// restart there only makes things slower.
+    nonisolated static let seekStallTimeout: Duration = .seconds(10)
     /// The queue Smart Shuffle replaced, kept so leaving the mode can put it back.
     /// Actor-private like `originalQueueOrder`: a snapshot of `@Observable` state does not belong
     /// inside that state, where writing it back would feed observation into itself.
@@ -427,7 +437,7 @@ actor PlayerService: PlayerServiceProtocol {
             audioPlayer.volume = restoredVolume
         }
         enqueuePlaybackReport(.starting, track: song, position: startingPosition)
-        audioPlayer.play(url: source.url, headers: source.customHeaders)
+        startEngineStream(source)
         if fadingInAllowed {
             performFadeIn(duration: crossfadeConfig.duration)
         }
@@ -531,7 +541,7 @@ actor PlayerService: PlayerServiceProtocol {
             state.duration = 0
         }
 
-        audioPlayer.play(url: source.url, headers: source.customHeaders)
+        startEngineStream(source)
 
         await MainActor.run {
             state.playbackState = .playing
@@ -1039,6 +1049,9 @@ actor PlayerService: PlayerServiceProtocol {
         logPlaybackCommand("pause")
         cancelFadeTasks()
         finalizePlaySegment()
+        seekWatchdogTask?.cancel()
+        seekWatchdogTask = nil
+        seekRecovery.cancel()
         audioPlayer.pause()
         #if os(iOS)
         sessionActivationRetryTask?.cancel()
@@ -1103,7 +1116,7 @@ actor PlayerService: PlayerServiceProtocol {
             let freshSource = await refreshedColdStartSource() ?? source
             currentSource = freshSource
             AudioSessionLog.log("[CMD] resume path=cold-start → play(url:) origin=\(PlaybackCommandOrigin.current.rawValue)")
-            audioPlayer.play(url: freshSource.url, headers: freshSource.customHeaders)
+            startEngineStream(freshSource)
         } else {
             // AudioStreaming's resume() only acts from its paused state; any other state makes it a silent no-op.
             AudioSessionLog.log("[CMD] resume path=engine-resume engine=\(audioPlayer.state) origin=\(PlaybackCommandOrigin.current.rawValue)")
@@ -1174,6 +1187,9 @@ actor PlayerService: PlayerServiceProtocol {
         }
         liveStreamStallTask?.cancel()
         liveStreamStallTask = nil
+        seekWatchdogTask?.cancel()
+        seekWatchdogTask = nil
+        seekRecovery.cancel()
         audioPlayer.stop()
         let (stoppedTrack, stoppedPosition) = await MainActor.run { (state.currentTrack, state.position) }
         if let stoppedTrack {
@@ -1227,10 +1243,103 @@ actor PlayerService: PlayerServiceProtocol {
             finalizePlaySegment()
             currentPlaySegmentStart = Date()
         }
-        audioPlayer.seek(to: position)
-        await MainActor.run { state.position = position }
+        let wasInError = await MainActor.run { () -> Bool in
+            if case .error = state.playbackState { return true }
+            return false
+        }
+        // Everything from here to the engine call is synchronous, so the decision below cannot be
+        // overtaken by a track change.
+        switch seekRecovery.userSeek(to: position, engineIsPlaying: audioPlayer.state == .playing) {
+        case .forward:
+            forwardSeekToEngine(position)
+        case .deferUntilPlaying:
+            // The engine is still opening this stream. Handing it the seek now would lose it, or wedge the
+            // stream — see `SeekRecovery`. It is applied from `handleAudioStateChanged(.playing)`; until
+            // then the bar shows the target and the player shows its loading state.
+            Logger.player.info("[SEEK] engine not playing yet — holding seek until it is")
+            armSeekWatchdog()
+        }
+        let isHeldBack = seekRecovery.deferredTarget != nil
+        await MainActor.run {
+            state.position = position
+            // A seek out of the error state is a retry, and a held-back seek is waiting on the stream:
+            // both read as buffering, not as a stopped player.
+            if wasInError || isHeldBack, state.playbackState != .paused { state.playbackState = .loading }
+        }
         await pushPositionSnapshot()
         await saveSession()
+    }
+
+    /// Hands a seek to the engine and starts watching for it to take effect.
+    private func forwardSeekToEngine(_ position: TimeInterval) {
+        audioPlayer.seek(to: position)
+        // A stream that cannot seek (Ogg, no duration) never moves, so there is nothing to wait for.
+        seekRecovery.seekForwarded(to: position, confirmable: audioPlayer.isSeekable)
+        armSeekWatchdog()
+    }
+
+    /// Starts a stream in the engine and resets the seek bookkeeping with it. The single place the app tells
+    /// the engine to play a new source, so a held-back seek can never outlive the stream it was meant for.
+    private func startEngineStream(_ source: MediaSource) {
+        seekWatchdogTask?.cancel()
+        seekWatchdogTask = nil
+        seekRecovery.streamStarted()
+        audioPlayer.play(url: source.url, headers: source.customHeaders)
+    }
+
+    private func armSeekWatchdog() {
+        seekWatchdogTask?.cancel()
+        guard seekRecovery.hasPendingSeek else {
+            seekWatchdogTask = nil
+            return
+        }
+        seekWatchdogTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.seekStallTimeout)
+            guard !Task.isCancelled else { return }
+            await self?.seekWatchdogFired()
+        }
+    }
+
+    private func seekWatchdogFired() async {
+        seekWatchdogTask = nil
+        // A paused player does not advance, so a quiet progress bar proves nothing.
+        guard await MainActor.run(body: { state.playbackState != .paused }) else {
+            seekRecovery.cancel()
+            return
+        }
+        _ = seekRecovery.progressObserved(audioPlayer.progress)
+        guard seekRecovery.hasPendingSeek else { return }
+        Logger.player.warning("[SEEK] seek did not take effect within \(Self.seekStallTimeout.components.seconds, privacy: .public)s")
+        await recoverFromSeekFailure()
+    }
+
+    /// Acts on a stalled or failed seek: restart the current source at the target, or give up with an error
+    /// once the budget is spent. Returns false when no seek was involved, so the caller treats the failure as
+    /// an ordinary one.
+    @discardableResult
+    private func recoverFromSeekFailure() async -> Bool {
+        switch seekRecovery.failureObserved() {
+        case .notSeekRelated:
+            return false
+        case .restart(let target):
+            guard let source = currentSource else {
+                seekRecovery.cancel()
+                return false
+            }
+            Logger.player.info("[SEEK] restarting the stream at the seek target")
+            seekWatchdogTask?.cancel()
+            audioPlayer.play(url: source.url, headers: source.customHeaders)
+            await MainActor.run {
+                state.position = target
+                state.playbackState = .loading
+            }
+            armSeekWatchdog()
+            return true
+        case .giveUp:
+            Logger.player.error("[SEEK] seek failed after restarting the stream — giving up")
+            await MainActor.run { state.playbackState = .error(.timeout) }
+            return true
+        }
     }
 
     // MARK: - Skip
@@ -1743,8 +1852,9 @@ actor PlayerService: PlayerServiceProtocol {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard !Task.isCancelled, let self else { break }
-                let progress = self.audioPlayer.progress
+                let engineProgress = self.audioPlayer.progress
                 let audioDuration = self.audioPlayer.duration
+                let progress = await self.displayProgress(engine: engineProgress)
                 await MainActor.run {
                     let cur = self.state.duration
                     let clamped = cur > 0 ? min(progress, cur) : progress
@@ -1760,6 +1870,23 @@ actor PlayerService: PlayerServiceProtocol {
                 await self.checkFadeOutThreshold()
             }
         }
+    }
+
+    /// The position to show for the engine's `progress`. While a seek waits for the stream to start, the
+    /// engine still reports the previous track's progress or 0, so the target is shown instead of letting the
+    /// bar snap back. Also where a seek is confirmed: once playback is past the target the buffering state a
+    /// held-back or retried seek put up is cleared.
+    private func displayProgress(engine progress: TimeInterval) async -> TimeInterval {
+        if let held = seekRecovery.deferredTarget { return held }
+        if seekRecovery.progressObserved(progress) {
+            await MainActor.run {
+                switch state.playbackState {
+                case .loading, .error: state.playbackState = .playing
+                default: break
+                }
+            }
+        }
+        return progress
     }
 
     private func stopProgressTimer() {
@@ -2165,7 +2292,7 @@ actor PlayerService: PlayerServiceProtocol {
                 fadeInTask?.cancel(); fadeInTask = nil
                 isFadingOut = false
                 audioPlayer.volume = restoredVolume
-                audioPlayer.play(url: source.url, headers: source.customHeaders)
+                startEngineStream(source)
             }
         } else {
             // Signal natural completion — recordCurrentTrackPlayback() reads this in startPlayback().
@@ -2194,6 +2321,9 @@ actor PlayerService: PlayerServiceProtocol {
         stopProgressTimer()
         stopPositionSaveTimer()
         // The engine is at EOF — stop it (NO parking play) and release the session.
+        seekWatchdogTask?.cancel()
+        seekWatchdogTask = nil
+        seekRecovery.cancel()
         audioPlayer.stop()
         #if os(iOS)
         sessionActivationRetryTask?.cancel()
@@ -2228,11 +2358,24 @@ actor PlayerService: PlayerServiceProtocol {
     func handleAudioStateChanged(_ newState: AudioPlayerState) async {
         switch newState {
         case .playing:
+            // Callbacks reach the actor as separate tasks and can arrive late: only the engine's own state,
+            // read now, says whether the stream has really started.
+            var appliedHeldSeek = false
+            if audioPlayer.state == .playing, let target = seekRecovery.enginePlaying() {
+                Logger.player.info("[SEEK] engine playing — applying the held seek")
+                forwardSeekToEngine(target)
+                appliedHeldSeek = true
+                await MainActor.run {
+                    state.position = target
+                    if state.playbackState == .loading { state.playbackState = .playing }
+                }
+            }
             guard let info = pendingRestoreInfo else { break }
             pendingRestoreInfo = nil
             // Seek while engine is running — processSource() is a no-op when paused.
-            // Skip if stream is not seekable (Ogg Vorbis, live radio) or position is at start.
-            if audioPlayer.isSeekable && info.seekTime > 1 {
+            // Skip if stream is not seekable (Ogg Vorbis, live radio) or position is at start, or if the
+            // user already picked a position while the stream was starting: theirs wins over the saved one.
+            if audioPlayer.isSeekable && info.seekTime > 1 && !appliedHeldSeek {
                 audioPlayer.seek(to: info.seekTime)
             }
             guard info.pause else {
@@ -2256,6 +2399,10 @@ actor PlayerService: PlayerServiceProtocol {
             }
         case .error:
             Logger.player.error("[PLAYER] AudioStreaming entered error state")
+            // A failed ranged request lands the engine here, and the same failure also arrives through
+            // `handleAudioError`, which owns the recovery. Leave the verdict to it while a seek is waiting,
+            // so one failure is not counted twice.
+            if seekRecovery.hasPendingSeek { break }
             let isLive = await MainActor.run { state.isLiveStream }
             if isLive {
                 let name = await MainActor.run { state.currentRadio?.name ?? "" }
@@ -2271,6 +2418,7 @@ actor PlayerService: PlayerServiceProtocol {
     /// Called by AudioStreamingDelegate on unexpected errors.
     func handleAudioError(_ error: AudioPlayerError) async {
         Logger.player.error("[PLAYER] AudioStreaming unexpected error: \(error.localizedDescription, privacy: .public)")
+        if await recoverFromSeekFailure() { return }
         let isLive = await MainActor.run { state.isLiveStream }
         if isLive {
             let name = await MainActor.run { state.currentRadio?.name ?? "" }
