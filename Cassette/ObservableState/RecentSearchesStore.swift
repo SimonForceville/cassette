@@ -8,8 +8,8 @@ import Observation
 
 /// The searches the user ran recently, newest first, per server. Kept on this device only.
 ///
-/// A search counts once the user acts on it — presses Return, opens a result or plays one — so
-/// the list holds what was looked for, not every pause in typing.
+/// A search counts once the user opens or plays a result, or leaves the query standing over its
+/// results, so the list holds what was looked for, not every pause in typing.
 @Observable
 @MainActor
 final class RecentSearchesStore {

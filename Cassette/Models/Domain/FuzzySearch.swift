@@ -17,6 +17,9 @@ import Foundation
 //   4. a word inside another                           "track"     ~ Startrack
 //   5. a misspelling: one edit from 4 letters on, two from 8 on, first letter right
 //                                                      "niki"      ~ Nikki
+//      Short words are held to stricter rules, because short words are all one edit apart:
+//      under 6 letters the whole word has to match (no misspelt beginnings), and a 4-letter
+//      word may gain, lose or swap a letter but not change one ("star" is not "stay").
 //
 // Every word of the query has to match somewhere in the document (filler words like "and" and
 // "the" excepted), so adding a word narrows the results, as it does on the server.
@@ -83,9 +86,46 @@ nonisolated enum FuzzyWordMatch {
         let allowed = allowedEdits(forLength: query.count)
         guard allowed > 0, let distance = editDistance(query, word, limit: allowed, scratch: &scratch) else { return 0 }
         if distance.whole <= allowed {
-            return distance.whole == 1 ? 0.7 : 0.5
+            guard distance.whole == 1 else { return 0.5 }
+            // The commonest slip of all: "niki" for "nikki".
+            if differByDoubledLetter(query, word) { return 0.78 }
+            // Changing one letter of a four-letter word gives another word more often than a
+            // typo: "star" is not "stay", "love" is not "live".
+            if query.count == 4, word.count == 4, !differBySwap(query, word) { return 0 }
+            return 0.7
         }
+        // A misspelt beginning of a longer word. Short words are too alike for that: "star"
+        // would be the start of "stalker" and "straight".
+        guard query.count >= 6 else { return 0 }
         return distance.prefix == 1 ? 0.6 : 0.42
+    }
+
+    /// True when one word is the other with one letter doubled.
+    private static func differByDoubledLetter(_ lhs: Letters, _ rhs: Letters) -> Bool {
+        let (short, long) = lhs.count < rhs.count ? (lhs, rhs) : (rhs, lhs)
+        guard long.count == short.count + 1 else { return false }
+        var index = 0
+        while index < short.count, short[index] == long[index] { index += 1 }
+        guard index > 0, long[index] == long[index - 1] else { return false }
+        while index < short.count {
+            if short[index] != long[index + 1] { return false }
+            index += 1
+        }
+        return true
+    }
+
+    /// True when the words are the same but for two neighbouring letters swapped.
+    private static func differBySwap(_ lhs: Letters, _ rhs: Letters) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        var index = 0
+        while index < lhs.count, lhs[index] == rhs[index] { index += 1 }
+        guard index + 1 < lhs.count, lhs[index] == rhs[index + 1], lhs[index + 1] == rhs[index] else { return false }
+        index += 2
+        while index < lhs.count {
+            if lhs[index] != rhs[index] { return false }
+            index += 1
+        }
+        return true
     }
 
     /// The fewest letters of a query word looked for inside other words. Two letters inside a word
@@ -359,6 +399,9 @@ nonisolated struct FuzzyIndex: Sendable {
                         let score = FuzzyWordMatch.wordScore(text, term(Int(id)), scratch: &scratch)
                         guard score > 0 else { continue }
                         for field in fieldsWithWord[Int(id)] { raise(field, word, to: score) }
+                        // A short word misspelt is not also read across a word break: "star"
+                        // would match the "sta" of "S.T.A.Y.".
+                        guard score >= 0.8 || text.count >= 6 else { continue }
                         for field in fieldsWithJoin[Int(id)] {
                             raise(field, word, to: score * FuzzyWordMatch.joinPenalty)
                         }

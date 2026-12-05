@@ -10,7 +10,7 @@ import SwiftSonic
 
 // MARK: - Helpers
 
-private final class IndexTestClock: @unchecked Sendable {
+nonisolated private final class IndexTestClock: @unchecked Sendable {
     private let lock = NSLock()
     private var current = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -18,7 +18,7 @@ private final class IndexTestClock: @unchecked Sendable {
     func advance(by seconds: TimeInterval) { lock.withLock { current = current.addingTimeInterval(seconds) } }
 }
 
-private func track(_ id: String, _ title: String, artist: String) -> Song {
+nonisolated private func track(_ id: String, _ title: String, artist: String) -> Song {
     Song(id: id, title: title, album: title, artist: artist, albumId: "al-\(id)", artistId: "ar-\(artist)")
 }
 

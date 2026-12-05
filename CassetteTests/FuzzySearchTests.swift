@@ -106,6 +106,16 @@ struct FuzzySearchMatchingTests {
         #expect(artistNames("oas") == ["Oasis"])
         #expect(artistNames("oaz").isEmpty)
     }
+
+    @Test("a four-letter word is not turned into another word")
+    func fourLetterWordsKeepTheirLetters() {
+        // One letter changed: "Live Forever" and "Star Guitar" are different words, not typos.
+        #expect(songIds("love") == ["10", "13"])
+        #expect(songIds("stay").isEmpty)
+        // Nor is it taken for the misspelt start of a longer one ("Nikes").
+        #expect(songIds("nike") == ["5"])
+        #expect(!songIds("niki").contains("5"))
+    }
 }
 
 // MARK: - Ranking
@@ -115,11 +125,8 @@ struct FuzzySearchRankingTests {
 
     @Test("an exact word outranks a misspelling of another word")
     func exactBeforeTypo() {
-        // "love" is in a title and an album; "Live Forever" is one edit away and comes after.
-        let ids = songIds("love")
-        #expect(ids.first == "10")
-        #expect(ids.contains("11"))
-        #expect(ids.firstIndex(of: "13")! < ids.firstIndex(of: "11")!)
+        // "Blonde" is an album; "Blondie" is one edit away and comes after.
+        #expect(songIds("blonde") == ["5", "14"])
     }
 
     @Test("a word at the start of a name outranks the same letters inside another")
@@ -225,12 +232,9 @@ struct FuzzySearchMergeTests {
         // The server found it by a field the index does not hold.
         let bySortName = song("sort", "Untitled", artist: "Someone")
         let merged = LibrarySearchIndex.merged(
-            query: "love", index: index, server: LibrarySearchResults(songs: [bySortName])
+            query: "blonde", index: index, server: LibrarySearchResults(songs: [bySortName])
         )
-        let ids = merged.songs.map(\.id)
-        #expect(ids.contains("sort"))
-        #expect(ids.firstIndex(of: "10")! < ids.firstIndex(of: "sort")!)
-        #expect(ids.firstIndex(of: "sort")! < ids.firstIndex(of: "11")!)
+        #expect(merged.songs.map(\.id) == ["5", "sort", "14"])
     }
 }
 
@@ -246,7 +250,9 @@ struct FuzzyWordMatchTests {
     func ordering() {
         #expect(score("nikki", "nikki") == 1)
         #expect(score("nik", "nikki") > score("niki", "nikki"))
-        #expect(score("niki", "nikki") > 0)
+        // A doubled letter missed is the likeliest slip, so it beats any other edit.
+        #expect(score("niki", "nikki") > score("nikko", "nikki"))
+        #expect(score("nikko", "nikki") > 0)
     }
 
     @Test("the first letter has to be right")
@@ -257,8 +263,13 @@ struct FuzzyWordMatchTests {
     @Test("the number of edits forgiven grows with the word")
     func editBudget() {
         #expect(score("lve", "love") == 0)             // 3 letters: none
-        #expect(score("nikj", "nikki") > 0)            // 4 letters: one
-        #expect(score("nxkj", "nikki") == 0)
+        #expect(score("niki", "nikki") > 0)            // 4 letters: one, the whole word
+        #expect(score("nari", "nair") > 0)
+        #expect(score("star", "stay") == 0)            // ... but not a changed letter
+        #expect(score("star", "stalker") == 0)         // ... nor a misspelt beginning
+        #expect(score("track", "traka") == 0)
+        #expect(score("blonde", "blondie") > 0)
+        #expect(score("chemcal", "chemicals") > 0)     // 6 letters on: beginnings too
         #expect(score("chemcal", "chemical") > 0)
         #expect(score("garfnkl", "garfunkel") == 0)    // 7 letters: still one
         #expect(score("garfunkl", "garfunkel") > 0)

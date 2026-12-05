@@ -94,6 +94,9 @@ struct SearchView: View {
         self._path = path
     }
 
+    /// How long a query has to stay on screen with results before it counts as a recent search.
+    private static let recentSearchDwell: Duration = .seconds(2.5)
+
     private var serverId: String {
         container?.serverState.activeServer?.id.uuidString ?? ""
     }
@@ -252,6 +255,13 @@ struct SearchView: View {
             Logger.ui.debug("[SEARCH-OPEN] task(id:searchQuery) fired — query='\(searchQuery, privacy: .public)'")
             await viewModel?.search(query: searchQuery)
             Logger.ui.debug("[SEARCH-OPEN] task(id:searchQuery) done — \(Int(Date().timeIntervalSince(t0) * 1000))ms")
+            // A query left standing over its results was a search, not a pause in typing. The next
+            // keystroke cancels this task, and with it the wait. (The search field's own submit
+            // action is not used: it does not fire for a field placed in the macOS sidebar.)
+            if viewModel?.searchResults?.isEmpty == false,
+               (try? await Task.sleep(for: Self.recentSearchDwell)) != nil {
+                recordRecentSearch()
+            }
         }
         .sheet(item: $songToAddToPlaylist) { song in
             AddToPlaylistSheet(song: song)
@@ -304,8 +314,9 @@ struct SearchView: View {
         }
     }
 
-    /// Acting on a result is what makes a query worth remembering. The store is only written
-    /// here, never read: reading it in this body would break the rule at the top of this file.
+    /// Remembers the query on screen. Called when the user acts on a result, or leaves the query
+    /// standing. The store is only written here, never read: reading it in this body would break
+    /// the rule at the top of this file.
     private func recordRecentSearch() {
         container?.recentSearches.record(searchQuery, serverId: serverId)
     }

@@ -66,10 +66,6 @@ struct RootViewMacOS: View {
                 .searchable(text: $searchQuery, placement: .sidebar)
                 .searchSuggestions { RecentSearchSuggestions(query: searchQuery) }
                 .searchFocused($isSearchFocused)
-                .onSubmit(of: .search) {
-                    guard let serverId = container?.serverState.activeServer?.id.uuidString else { return }
-                    container?.recentSearches.record(searchQuery, serverId: serverId)
-                }
                 .onChange(of: isSearchFocused) { _, focused in
                     // Builds the fuzzy index before the first letter is typed.
                     guard focused, let provider = container?.librarySearchIndexProvider else { return }

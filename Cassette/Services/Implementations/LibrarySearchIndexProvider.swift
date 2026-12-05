@@ -25,12 +25,12 @@ protocol LibrarySearchIndexProviding: AnyObject {
 final class LibrarySearchIndexProvider: LibrarySearchIndexProviding {
     /// After a refresh that failed, how long before the next try. A search runs on every pause in
     /// typing; an unreachable server must not be paged each time.
-    static let retryInterval: TimeInterval = 60
+    nonisolated static let retryInterval: TimeInterval = 60
     /// How old the song list may get before search pages the library again. Much longer than the
     /// Songs screen allows itself: reading a whole library is heavy on a small server, and search
     /// does not depend on it — whatever the server finds is merged in, so an older list only
     /// costs typo tolerance on the newest additions.
-    static let defaultMaxAge: TimeInterval = 6 * 60 * 60
+    nonisolated static let defaultMaxAge: TimeInterval = 6 * 60 * 60
 
     private let libraryService: any LibraryServiceProtocol
     private let serverState: ServerState
@@ -135,12 +135,12 @@ final class LibrarySearchIndexProvider: LibrarySearchIndexProviding {
 /// Reads every song of the library, page by page.
 @MainActor
 enum LibrarySongPager {
-    static let pageSize = 1000
+    nonisolated static let pageSize = 1000
     /// Pages fetched in parallel after the first: enough to cut the wait, few enough to be gentle
     /// on a small self-hosted server.
-    static let pageConcurrency = 3
+    nonisolated static let pageConcurrency = 3
     /// A backstop against a server that ignores the offset, not a memory limit.
-    static let safetyCap = 200_000
+    nonisolated static let safetyCap = 200_000
 
     /// The whole library in server order, or an error: a partial list is never returned, since the
     /// caller would cache it as the library.
