@@ -64,7 +64,13 @@ struct RootViewMacOS: View {
                 }
                 .navigationSplitViewStyle(.balanced)
                 .searchable(text: $searchQuery, placement: .sidebar)
+                .searchSuggestions { RecentSearchSuggestions(query: searchQuery) }
                 .searchFocused($isSearchFocused)
+                .onChange(of: isSearchFocused) { _, focused in
+                    // Builds the fuzzy index before the first letter is typed.
+                    guard focused, let provider = container?.librarySearchIndexProvider else { return }
+                    Task { _ = await provider.load() }
+                }
 
                 playerStrip
             }

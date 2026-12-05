@@ -62,6 +62,10 @@ final class AppContainer {
     let externalArtworkCache = ExternalArtworkCache()
     let externalArtistImageResolver = ExternalArtistImageResolver()
     let searchHistoryService: SearchHistoryService
+    /// The typo-tolerant index search ranks the library with.
+    let librarySearchIndexProvider: LibrarySearchIndexProvider
+    /// Queries the user ran recently, offered again by the search field.
+    let recentSearches = RecentSearchesStore()
     let replayGainService = ReplayGainService()
     let replayGainSettings = ReplayGainSettings()
     let crossfadeSettings = CrossfadeSettings()
@@ -183,6 +187,9 @@ final class AppContainer {
         recommendationService = RecommendationService(providers: [lbProvider, subsonicProvider])
 
         searchHistoryService = SearchHistoryService(container: modelContainer)
+        librarySearchIndexProvider = LibrarySearchIndexProvider(
+            libraryService: library, serverState: serverState, cache: songsLibraryCache
+        )
 
         Task { await listenBrainzService.loadPersistedState() }
         Task { await libraryAgentService.loadPersistedConfig() }

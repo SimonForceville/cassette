@@ -94,6 +94,9 @@ struct SearchView: View {
         self._path = path
     }
 
+    /// How long a query has to stay on screen with results before it counts as a recent search.
+    private static let recentSearchDwell: Duration = .seconds(2.5)
+
     private var serverId: String {
         container?.serverState.activeServer?.id.uuidString ?? ""
     }
@@ -110,7 +113,7 @@ struct SearchView: View {
                     path: $path
                 )
             } else if let vm = viewModel, !vm.isSearching,
-                      let results = vm.searchResults, !hasAnyResults(results) {
+                      let results = vm.searchResults, results.isEmpty {
                 #if os(macOS)
                 SearchNoResultsView(query: trimmed)
                 #else
@@ -141,6 +144,7 @@ struct SearchView: View {
                     displayName: artist.name, coverArtId: artist.coverArt,
                     serverId: serverId
                 )
+                recordRecentSearch()
             } content: {
                 #if os(macOS)
                 ArtistDetailMacOS(artistId: artist.id, artistName: artist.name, coverArtId: artist.coverArt)
@@ -156,6 +160,7 @@ struct SearchView: View {
                     displayName: album.name, coverArtId: album.coverArt,
                     serverId: serverId
                 )
+                recordRecentSearch()
             } content: {
                 #if os(macOS)
                 AlbumDetailMacOS(albumId: album.id, albumName: album.name, coverArtId: album.coverArt)
@@ -233,8 +238,13 @@ struct SearchView: View {
             }
             let wasNil = viewModel == nil
             if viewModel == nil, let state = container?.serverState {
-                viewModel = SearchViewModel(libraryService: svc, serverState: state)
+                viewModel = SearchViewModel(
+                    libraryService: svc, serverState: state,
+                    indexProvider: container?.librarySearchIndexProvider
+                )
             }
+            // Builds the fuzzy index while the first query is still being typed.
+            Task { [provider = container?.librarySearchIndexProvider] in _ = await provider?.load() }
             Logger.ui.debug("[SEARCH-OPEN] SearchView.onAppear done — \(Int(Date().timeIntervalSince(t0) * 1000))ms — viewModel \(wasNil ? "created" : "already existed", privacy: .public)")
         }
         .task(id: SearchScopeKey(query: searchQuery, musicFolderId: container?.serverState.activeServer?.selectedMusicFolderId)) {
@@ -245,6 +255,13 @@ struct SearchView: View {
             Logger.ui.debug("[SEARCH-OPEN] task(id:searchQuery) fired — query='\(searchQuery, privacy: .public)'")
             await viewModel?.search(query: searchQuery)
             Logger.ui.debug("[SEARCH-OPEN] task(id:searchQuery) done — \(Int(Date().timeIntervalSince(t0) * 1000))ms")
+            // A query left standing over its results was a search, not a pause in typing. The next
+            // keystroke cancels this task, and with it the wait. (The search field's own submit
+            // action is not used: it does not fire for a field placed in the macOS sidebar.)
+            if viewModel?.searchResults?.isEmpty == false,
+               (try? await Task.sleep(for: Self.recentSearchDwell)) != nil {
+                recordRecentSearch()
+            }
         }
         .sheet(item: $songToAddToPlaylist) { song in
             AddToPlaylistSheet(song: song)
@@ -283,12 +300,13 @@ struct SearchView: View {
                 query: searchQuery.trimmingCharacters(in: .whitespaces),
                 onAddToPlaylist: { s in songToAddToPlaylist = s }
             )
-        } else if let results = vm.searchResults, hasAnyResults(results) {
-            artistResultsSection(visibleArtists(from: results))
-            albumResultsSection(results.album ?? [])
+        } else if let results = vm.searchResults, !results.isEmpty {
+            artistResultsSection(results.visibleArtists)
+            albumResultsSection(results.albums)
             SearchSongResultsSection(
-                songs: (results.song ?? []).map { DisplayableSong(from: $0) },
-                onAddToPlaylist: { s in songToAddToPlaylist = s }
+                songs: results.songs.map { DisplayableSong(from: $0) },
+                onAddToPlaylist: { s in songToAddToPlaylist = s },
+                onPlay: { recordRecentSearch() }
             )
             #if os(macOS)
             AddToLibrarySection(query: searchQuery.trimmingCharacters(in: .whitespaces))
@@ -296,12 +314,11 @@ struct SearchView: View {
         }
     }
 
-    private func visibleArtists(from results: SearchResult3) -> [ArtistID3] {
-        (results.artist ?? []).filter { ($0.albumCount ?? 0) > 0 }
-    }
-
-    private func hasAnyResults(_ results: SearchResult3) -> Bool {
-        !visibleArtists(from: results).isEmpty || !(results.album?.isEmpty ?? true) || !(results.song?.isEmpty ?? true)
+    /// Remembers the query on screen. Called when the user acts on a result, or leaves the query
+    /// standing. The store is only written here, never read: reading it in this body would break
+    /// the rule at the top of this file.
+    private func recordRecentSearch() {
+        container?.recentSearches.record(searchQuery, serverId: serverId)
     }
 
     @ViewBuilder
@@ -442,6 +459,7 @@ struct SearchView: View {
     private struct SearchSongResultsSection: View {
         let songs: [DisplayableSong]
         let onAddToPlaylist: (DisplayableSong) -> Void
+        var onPlay: () -> Void = {}
 
         @Environment(\.appContainer) private var container
         @Query private var allFavorites: [FavoriteRecord]
@@ -463,6 +481,7 @@ struct SearchView: View {
                         )
                         .contentShape(Rectangle())
                         .onTapGesture {
+                            onPlay()
                             Task {
                                 do {
                                     try await container?.playerService.play(tracks: songs, startIndex: index)
