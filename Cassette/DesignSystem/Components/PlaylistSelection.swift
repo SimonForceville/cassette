@@ -110,6 +110,8 @@ private struct SelectablePlaylistCell: ViewModifier {
 /// The context menu for a right-click inside a multi-playlist selection.
 struct PlaylistSelectionMenu: View {
     let context: PlaylistSelectionContext
+    /// The folder items, when the screen offers folders.
+    var folders: PlaylistFolderActions? = nil
 
     var body: some View {
         let ids = context.selected
@@ -122,6 +124,10 @@ struct PlaylistSelectionMenu: View {
             context.enqueue(ids, false)
         } label: {
             Label("Add to Queue", systemImage: "text.append")
+        }
+        if let folders {
+            Divider()
+            PlaylistFolderMenuItems(ids: ids, actions: folders)
         }
         Divider()
         Button(role: .destructive) {

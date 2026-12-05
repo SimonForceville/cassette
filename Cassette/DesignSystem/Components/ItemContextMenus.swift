@@ -197,6 +197,9 @@ struct CollectionContextMenuModifier: ViewModifier {
     /// Fetches the tracks on demand when `songs` is empty, so list rows — which never load a
     /// playlist's tracks up front — still offer Play / Shuffle / Play Next / Add to Queue.
     var songLoader: (() async throws -> [DisplayableSong])? = nil
+    /// Extra menu items a screen adds of its own (the Playlists screen's folder items), placed
+    /// above Edit / Delete. Nil for every other screen, which keeps its menu unchanged.
+    var additionalItems: (() -> AnyView)? = nil
 
     @Environment(\.appContainer) private var container
     @State private var showPinLimitAlert = false
@@ -341,6 +344,11 @@ struct CollectionContextMenuModifier: ViewModifier {
                             systemImage: isFavorite ? "star.slash" : "star"
                         )
                     }
+                }
+
+                if let additionalItems {
+                    Divider()
+                    additionalItems()
                 }
 
                 if onEdit != nil || onDelete != nil {
@@ -552,7 +560,8 @@ extension View {
         favoriteType: FavoriteType? = nil,
         onEdit: (() -> Void)? = nil,
         onDelete: (() -> Void)? = nil,
-        songLoader: (() async throws -> [DisplayableSong])? = nil
+        songLoader: (() async throws -> [DisplayableSong])? = nil,
+        additionalItems: (() -> AnyView)? = nil
     ) -> some View {
         modifier(CollectionContextMenuModifier(
             itemType: itemType,
@@ -565,7 +574,8 @@ extension View {
             favoriteType: favoriteType,
             onEdit: onEdit,
             onDelete: onDelete,
-            songLoader: songLoader
+            songLoader: songLoader,
+            additionalItems: additionalItems
         ))
     }
 
