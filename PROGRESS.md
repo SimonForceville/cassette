@@ -10,6 +10,10 @@ Fix and unit tests done and committed. macOS Debug build is clean (unsigned); `S
 - `SeekRecovery` (new, pure state) decides: hold a seek back until the engine reports `.playing` for the new stream; keep a handed-over seek "unresolved" until progress passes the target; restart the stream at the target (max 2 times) on a stall or engine error while a seek is outstanding, then give up with the existing error state.
 - `PlayerService`: all four `audioPlayer.play` call sites go through `startEngineStream`; `seek(to:)` uses the decision; `handleAudioStateChanged(.playing)` applies the held seek; `handleAudioError` recovers; a 10 s watchdog catches a seek that never takes effect; the progress timer shows the held target and clears loading/error once a seek is confirmed.
 
+- Checked in the test VM (2026-12-05): play, seek mid-track, and skip then seek 0.3 s later (three times) all
+  land on the target and keep playing with this build. The same sequence also works on the build without the
+  fix, so the stall was not reproduced there (fast link): the fix is unproven against the real symptom.
+
 ## Decisions (with reasons)
 - Fix lives in PlayerService, not the AudioStreaming package: the package is a remote dependency, not vendored.
 - A seek is held back on the app's own "awaiting first play" flag, not on the engine's `.bufferring` state, because `.bufferring` also covers a mid-track rebuffer, where seeking must stay immediate.
@@ -22,4 +26,4 @@ Fix and unit tests done and committed. macOS Debug build is clean (unsigned); `S
 - The 10 s stall timeout is a guess; a very slow link may want longer.
 
 ## Next concrete step
-Try it in the running macOS app: skip tracks quickly and click mid-scrubber; read the `[SEEK]` lines in the player log.
+Use this build for a day on the machine where the stall happens: skip tracks quickly and click mid-scrubber. If it still stalls, read the `[SEEK]` lines (`log stream --level info --predicate 'process == "Cassette" AND eventMessage CONTAINS "[SEEK]"'`) to see which recovery fired.
