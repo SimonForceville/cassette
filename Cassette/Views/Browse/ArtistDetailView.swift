@@ -30,6 +30,8 @@ struct ArtistDetailView: View {
     }
     @State private var selectedOutOfLibraryArtist: SimilarArtistRecommendation?
     @Query private var artistFavoriteMatches: [FavoriteRecord]
+    /// Observed rather than asked of PinService, so the pin reflects changes made elsewhere.
+    @Query private var pinnedMatches: [PinnedItem]
     /// Every starred song (ids only). Filtering the fetched liked list through this makes the section
     /// react instantly when a track is unstarred from its context menu, with no refetch.
     @Query(filter: #Predicate<FavoriteRecord> { $0.itemType == "song" })
@@ -67,6 +69,8 @@ struct ArtistDetailView: View {
         self.artist = artist
         let cid = "artist:\(artist.id)"
         _artistFavoriteMatches = Query(filter: #Predicate<FavoriteRecord> { $0.id == cid })
+        let pinnedId = "\(PinnedItemType.artist.rawValue):\(artist.id)"
+        _pinnedMatches = Query(filter: #Predicate<PinnedItem> { $0.id == pinnedId })
     }
 
     init(artistId: String, artistName: String, coverArtId: String?) {
@@ -74,7 +78,31 @@ struct ArtistDetailView: View {
     }
 
     private var isArtistFavorite: Bool { !artistFavoriteMatches.isEmpty }
+    private var isArtistPinned: Bool { !pinnedMatches.isEmpty }
     private var isOnline: Bool { container?.serverState.isOnline == true }
+
+    /// Pin or unpin this artist on Home. Mirrors the playlist page's toolbar control.
+    private func togglePin() {
+        guard let c = container else { return }
+        if isArtistPinned {
+            c.pinService.unpin(itemType: .artist, itemId: artist.id)
+            return
+        }
+        guard let serverId = c.serverState.activeServer?.id else { return }
+        do {
+            try c.pinService.pin(
+                itemType: .artist,
+                itemId: artist.id,
+                displayName: viewModel?.artist?.name ?? artist.name,
+                displaySubtitle: String(localized: "Artist"),
+                coverArtId: heroCoverArtId,
+                serverId: serverId
+            )
+            c.toastService.showConfirmation(String(localized: "Pinned to Home"))
+        } catch {
+            c.toastService.showError(error.localizedDescription)
+        }
+    }
 
     // MARK: Theming — reuses the playlist/album dominant-color theme + ColorContrastUtils (no reimplementation).
     private var theme: PlaylistTheme { PlaylistTheme(dominantColor: dominantColor) }
@@ -189,6 +217,20 @@ struct ArtistDetailView: View {
             }
         }
         .navigationTitle("")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    togglePin()
+                } label: {
+                    Image(systemName: isArtistPinned ? "pin.fill" : "pin")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(headerTextColor)
+                        .cassetteHeroButton(size: 34)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isArtistPinned ? "Unpin from Home" : "Pin to Home")
+            }
+        }
         .navigationBarTitleDisplayModeInline()
         #if os(iOS)
         .toolbarBackground(.hidden, for: .navigationBar)

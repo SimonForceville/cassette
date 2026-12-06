@@ -92,6 +92,13 @@ struct ArtistListView: View {
                             NavigationLink(value: HomeDestination.artist(artist)) {
                                 ArtistRow(artist: artist)
                             }
+                            .collectionContextMenu(
+                                itemType: .artist,
+                                itemId: artist.id,
+                                displayName: artist.name,
+                                displaySubtitle: String(localized: "Artist"),
+                                coverArtId: artist.coverArt
+                            )
                         }
                     }
                     .id(index.name)
@@ -124,6 +131,13 @@ struct ArtistListView: View {
             NavigationLink(value: HomeDestination.artist(artist)) {
                 ArtistRow(artist: artist)
             }
+            .collectionContextMenu(
+                itemType: .artist,
+                itemId: artist.id,
+                displayName: artist.name,
+                displaySubtitle: String(localized: "Artist"),
+                coverArtId: artist.coverArt
+            )
         }
         .listStyle(.plain)
         .miniPlayerBottomMargin()
@@ -139,6 +153,13 @@ struct ArtistListView: View {
                         ArtistGridCard(artist: artist)
                     }
                     .buttonStyle(.plain)
+                    .collectionContextMenu(
+                        itemType: .artist,
+                        itemId: artist.id,
+                        displayName: artist.name,
+                        displaySubtitle: String(localized: "Artist"),
+                        coverArtId: artist.coverArt
+                    )
                 }
             }
             .padding(CassetteSpacing.l)

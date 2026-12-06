@@ -16,8 +16,9 @@ Recorded 2026-12-06 on main (d044f2b), iPhone 16 Pro simulator (iOS 18.3), unsig
 - T2 (search on iOS): passed build, macOS build and 45 tests (see Check results).
 - T3 (playlist list on iOS): passed build, macOS build and 33 tests (see Check results).
 - T4 (playlist page on iOS): passed build, macOS build and 28 tests (see Check results).
-- T5 (song actions on iOS): implemented, waiting for the verifier's build, tests and check.
-- T6-T8: not started.
+- T5 (song actions on iOS): passed build, macOS build and 28 tests (see Check results).
+- T6 (Home on iOS): implemented, waiting for the verifier's build, tests and check.
+- T7-T8: not started.
 
 ## Gap analysis
 
@@ -150,6 +151,26 @@ Recorded 2026-12-06 on main (d044f2b), iPhone 16 Pro simulator (iOS 18.3), unsig
   no longer switch to Home (an album handler is added; Discover got a path and a HomeDestination
   destination). The full player presents its own Show in Playlists sheet above the cover, shows
   Create Playlist from Song, opens Go to Album as a page instead of a sheet, and has a toast overlay.
+
+### T6. Home on iOS (artist pins, unpin on delete, mood switch)
+- **Already works on iOS.** `PinnedItemType.artist`, the Home pinned grid (`HomePinnedCard`: round
+  artist cover, `.artistById` destination), offline filtering of artist pins, and the generic
+  `PinService` (with its artist tests) are all shared, because the macOS commit put its Home work
+  in shared files; only the macOS screens got their own pin buttons. The Smart Shuffle card was
+  removed from the shared `HomeView`, so iOS already hides it (checked: no Smart Shuffle code left
+  in `HomeView`). Unpinning a deleted playlist was added to the shared `PlaylistListView` (row and
+  multi-delete paths) and shared `PlaylistDetailView`, so iOS already unpins. `MoodPreferences`,
+  `MoodPlaylistService`'s enabled guard and `DiscoverView`'s "switched off shows no mood cards"
+  guard are shared; only the Settings toggle was macOS-only.
+- **Missing on iOS.** (a) No way to pin an artist from the iOS artist list (its rows/grid had no
+  context menu) or from the iOS artist page (no pin control). (b) The iOS `SettingsView` had no
+  "Create Mood Playlists" switch (only the macOS Integrations tab did).
+- **Changed.** `ArtistListView` gives its indexed list, flat list and grid the shared
+  `collectionContextMenu` for `.artist`, so long-press offers Pin to Home / Unpin from Home.
+  `ArtistDetailView` watches the filtered `@Query<PinnedItem>` (same id scheme as macOS) and has a
+  pin/unpin toolbar button that pins the artist and shows the confirmation. `SettingsView` gains a
+  "Mood Playlists" section with the same `@AppStorage(MoodPreferences.enabledKey)` toggle and
+  footer text as the macOS tab.
 
 ## Ready for check
 
@@ -467,6 +488,55 @@ unless stated):
     player bar still offers Show in Playlists and Create Playlist from Song, and the sheet still
     opens and picks a playlist.
 
+### T6. Home on iOS — ready
+Files changed:
+- `Cassette/Views/Browse/ArtistListView.swift` — the indexed list, flat list and grid rows get the
+  shared `collectionContextMenu` for `.artist` (Pin to Home / Unpin from Home).
+- `Cassette/Views/Browse/ArtistDetailView.swift` — filtered `@Query<PinnedItem>` and a pin/unpin
+  toolbar button (pins the artist, confirms with a toast).
+- `Cassette/Views/Settings/SettingsView.swift` — "Mood Playlists" section with the
+  `MoodPreferences.enabledKey` toggle and footer.
+
+Tests: no new test file; the logic is already shared and covered. Run:
+- `PinServiceArtistTests` — artist pins use the `artist:` id, count toward the six-pin limit, unpin
+  closes the gap, and rename updates the displayed name.
+- `MoodPlaylistServiceTests` — "switched off in Settings, nothing is created or refreshed" and
+  "switched back on, the next run builds the playlists again".
+Mutation checks if wanted: make `PinService.pin` refuse `.artist` → the artist pin tests fail;
+remove the `preferences.isEnabled` guard in `MoodPlaylistService.runWeeklySyncIfNeeded` → "switched
+off in Settings, nothing is created or refreshed" fails.
+
+Manual UI checklist (iPhone Simulator, portrait, signed in to the test server, light appearance
+unless stated):
+1. Home > Library > Artists (list mode): long-press an artist row. The menu shows "Pin to Home"
+   (and no Play/Add to Queue actions); tapping it shows "Pinned to Home" and Home now has a round
+   artist card with the artist's name. Tap the card: the artist page opens.
+2. Switch the artist list to grid (top-right toggle) and repeat: long-press a grid artist, pin it,
+   Home shows the round card. Long-press a pinned artist again: the menu offers "Unpin from Home";
+   tap it and the card leaves Home.
+3. Open an artist page. The toolbar has a pin button (outline); tap it: the icon fills, "Pinned to
+   Home" appears, Home shows the artist. Pin the same artist from the list first, then open the
+   page: the toolbar pin is already filled and offers Unpin.
+4. Limit: pin six items (mix of albums, playlists, artists); attempting a seventh pin shows the
+   "Pin Limit Reached" alert. Unpin one, then pin the artist.
+5. Delete a pinned playlist: pin a playlist, open it, delete it (Edit > trash / page menu delete).
+   The playlist disappears from Home too, with no dead card; relaunch keeps it gone.
+6. Mood switch: Home > "…" > Settings > "Mood Playlists". "Create Mood Playlists" is on. Turn it
+   off; force-quit and relaunch; it is still off. Go to Discover: no mood cards are shown (after
+   the screen reloads; the section is absent). Turn it back on and revisit Discover after a sync:
+   mood cards return when the weekly cycle builds them (owner/real-server check for the sync).
+7. Long names: a pinned artist with a long name truncates its Home card label with an ellipsis; the
+   artist page pin button stays reachable at the navigation bar edge.
+8. Empty state: with no pins, Home shows no "Pinned" section; with no artists, the artist list shows
+   "No Artists".
+9. Dark appearance: Home pinned artist card, the artist page toolbar pin and the Settings toggle
+   are legible.
+10. Mini player: with a track playing, scroll Home's pinned grid and the artist list to the bottom;
+    the last rows can be scrolled clear of the mini player.
+11. macOS unchanged: artist pin from the grid context menu and the artist detail toolbar, unpin on
+    playlist delete, the mood switch in macOS Settings > Integrations, and no Smart Shuffle card on
+    Home.
+
 ## Check results
 
 ### T1 (2026-12-06, verifier)
@@ -526,6 +596,14 @@ unless stated):
 - Mutation checks and the manual Simulator walk: not done (open).
 - Result: PASS on build and tests (iOS suites). T5 accepted pending the manual walk.
 
+### T6 (2026-12-06, verifier)
+- iOS Simulator build: BUILD SUCCEEDED, rc=0, no errors or warnings.
+- macOS build: BUILD SUCCEEDED, rc=0.
+- Tests: 30 test cases, 0 failed, rc=0: `MoodPlaylistServiceTests` 22, `PinServiceArtistTests` 5,
+  `MoodCycleTests` 3.
+- Mutation checks and the manual Simulator walk: not done (open).
+- Result: PASS on build and tests. T6 accepted pending the manual walk.
+
 ## Decisions (with reasons)
 - 2026-12-06: the implementing agent runs in a container without a Swift toolchain and without
   commit rights, so a separate verifier builds, tests, installs in the Simulator and commits.
@@ -571,6 +649,10 @@ unless stated):
   Both are do-not-touch areas, so an Opus agent was consulted: keep, since T5 names the sheet as shared;
   the macOS branches are equal apart from doc comments and a per-platform wrapper; no macOS path
   breaks. The key is defined once.
+- 2026-12-06 (T6): iOS pins artists from a long-press menu on all three artist layouts (the macOS
+  grid pattern) and from a toolbar button on the artist page (the macOS detail pattern). The mood
+  switch uses the same `MoodPreferences.enabledKey` through `@AppStorage`, so the iOS switch and
+  the macOS switch are the same stored setting.
 
 ## Open questions
 - (T5) On iPad, Go to Album/Artist from the **full player** while a Library tab (Playlists, Albums,
@@ -580,9 +662,7 @@ unless stated):
   the tab view or a small router; should that be a later task, or is the iPhone behaviour enough?
 
 ## Next concrete step
-Verifier: build iOS and macOS (stage the moved sheet: deleted
-`Views/Platform/macOS/ShowInPlaylistsSheet.swift`, added `Views/Browse/ShowInPlaylistsSheet.swift`),
-run suites `PlaylistMembershipIndexTests`, `PlaylistFromSongCoordinatorTests` and
-`PlaylistBadMatchTests`, walk T5 checklist 1-3 and 5-9 and 11-13, then record the result under
-*Check results* (4 is awkward offline, 10 needs the owner's real agent). After a pass, the next
-implementing task is T6 (Home: pins, unpinning a deleted playlist, mood-playlist switch).
+Verifier: build iOS and macOS, run suites `PinServiceArtistTests` and `MoodPlaylistServiceTests`,
+walk T6 checklist 1-4 and 6-11 (5 is covered by shared code but is worth a quick pass, 6's weekly
+sync is an owner/real-server check), then record the result under *Check results*. After a pass,
+the next implementing task is T7 (listening history and queue on iOS).

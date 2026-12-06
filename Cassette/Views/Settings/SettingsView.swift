@@ -8,6 +8,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(\.appContainer) private var container
     @State private var downloadsVM: DownloadsViewModel?
+    @AppStorage(MoodPreferences.enabledKey) private var moodPlaylistsEnabled = true
 
     var body: some View {
         Group {
@@ -39,6 +40,7 @@ struct SettingsView: View {
             CacheSectionView()
             ReplayGainSettingsSection()
             CrossfadeSettingsSection()
+            moodPlaylistsSection()
             serverSection()
             integrationsSection()
             aboutSection()
@@ -52,6 +54,24 @@ struct SettingsView: View {
     }
 
     // MARK: - Sections
+
+    /// The same switch the macOS Integrations tab carries: whether the weekly mood playlists are
+    /// created at all. App-wide (not per server); playlists already on a server are left alone.
+    private func moodPlaylistsSection() -> some View {
+        Section {
+            Toggle(isOn: $moodPlaylistsEnabled) {
+                Label {
+                    Text("Create Mood Playlists")
+                } icon: {
+                    SettingsIcon(systemImage: "sparkles", color: .pink)
+                }
+            }
+        } header: {
+            Text("Mood Playlists")
+        } footer: {
+            Text("Each week Cassette builds five mood playlists (Night, Energetic, Workout, Chill, Focus) on your server. Turn this off to stop creating and refreshing them. Playlists already on your server are left alone: delete them there, or hide them with the filter in Playlists.")
+        }
+    }
 
     private func serverSection() -> some View {
         Section("Server") {
