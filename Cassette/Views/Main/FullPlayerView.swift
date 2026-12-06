@@ -157,6 +157,9 @@ struct FullPlayerView: View {
             .ignoresSafeArea()
             #endif
         }
+        // Toasts raised from the player (a playlist being built, say) would otherwise sit under the
+        // full-screen cover, on the tab view's overlay.
+        .toastOverlay()
     }
 
     @ViewBuilder
@@ -833,8 +836,11 @@ private struct TrackInfoSection: View {
 
     @Query private var favoriteMatches: [FavoriteRecord]
     @Environment(ArtworkImageCache.self) private var artworkImageCache
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.pushHomeDestination) private var pushHomeDestination
     @State private var songToAddToPlaylist: DisplayableSong?
-    @State private var showAlbumSheet = false
+    @State private var showInPlaylistsSong: DisplayableSong?
+    @State private var pendingPlaylist: PlaylistMembership?
 
     init(
         playerState: PlayerState,
@@ -890,8 +896,8 @@ private struct TrackInfoSection: View {
                 Menu {
                     if !playerState.isLiveStream {
                         Button("Go to Album", systemImage: "square.stack") {
-                            guard playerState.currentTrack?.albumId != nil else { return }
-                            showAlbumSheet = true
+                            guard let track = playerState.currentTrack else { return }
+                            postNavigateToAlbum(track: track)
                         }
                         .disabled(playerState.currentTrack?.albumId == nil || !isOnline)
                         Button("Go to Artist", systemImage: "music.mic") {
@@ -903,6 +909,12 @@ private struct TrackInfoSection: View {
                             songToAddToPlaylist = playerState.currentTrack
                         }
                         .disabled(!isOnline || playerState.currentTrack == nil)
+                        if let track = playerState.currentTrack {
+                            ShowInPlaylistsButton(song: track) { song in
+                                showInPlaylistsSong = song
+                            }
+                            CreatePlaylistFromSongButton(song: track)
+                        }
                         Divider()
                         if let track = playerState.currentTrack {
                             SongShareButton(song: track)
@@ -933,17 +945,19 @@ private struct TrackInfoSection: View {
                 .accessibilityLabel("More options")
             }
         }
-        .sheet(isPresented: $showAlbumSheet) {
-            if let track = playerState.currentTrack,
-               let albumId = track.albumId,
-               let albumName = track.albumName {
-                #if os(macOS)
-                AlbumDetailMacOS(albumId: albumId, albumName: albumName, coverArtId: track.coverArtId)
-                #else
-                NavigationStack {
-                    AlbumDetailView(albumId: albumId, albumName: albumName, coverArtId: track.coverArtId)
-                }
-                #endif
+        .sheet(item: $showInPlaylistsSong, onDismiss: {
+            guard let playlist = pendingPlaylist else { return }
+            pendingPlaylist = nil
+            pushHomeDestination?(.playlistById(
+                id: playlist.id,
+                name: playlist.name,
+                coverArtId: playlist.coverArt,
+                hasZoomSource: false
+            ))
+            dismiss()
+        }) { song in
+            ShowInPlaylistsSheet(song: song) { playlist in
+                pendingPlaylist = playlist
             }
         }
         .sheet(item: $songToAddToPlaylist) { song in
@@ -1046,9 +1060,9 @@ private struct TrackInfoSection: View {
 
     private var metadataSubtitleFont: Font { .subheadline }
 
-    /// Navigates to the current track's artist by routing through the Home stack (via
-    /// `.cassetteNavigateToArtist`), mirroring macOS. Prefers the track's own `artistId`;
-    /// falls back to a name search only when the track has no artistId (incomplete metadata).
+    /// Navigates to the current track's artist through `.cassetteNavigateToArtist`, which pushes
+    /// onto the stack of the tab on screen. Prefers the track's own `artistId`; falls back to a
+    /// name search only when the track has no artistId (incomplete metadata).
     private func goToArtist() {
         guard let track = playerState.currentTrack else { return }
         if track.artistId != nil {

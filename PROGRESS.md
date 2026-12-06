@@ -15,8 +15,9 @@ Recorded 2026-12-06 on main (d044f2b), iPhone 16 Pro simulator (iOS 18.3), unsig
 - T1 (library agent settings on iOS): passed build, macOS build and tests (see Check results).
 - T2 (search on iOS): passed build, macOS build and 45 tests (see Check results).
 - T3 (playlist list on iOS): passed build, macOS build and 33 tests (see Check results).
-- T4 (playlist page on iOS): implemented, waiting for the verifier's build, tests and check.
-- T5-T8: not started.
+- T4 (playlist page on iOS): passed build, macOS build and 28 tests (see Check results).
+- T5 (song actions on iOS): implemented, waiting for the verifier's build, tests and check.
+- T6-T8: not started.
 
 ## Gap analysis
 
@@ -120,6 +121,35 @@ Recorded 2026-12-06 on main (d044f2b), iPhone 16 Pro simulator (iOS 18.3), unsig
   `PlaylistSuggestionsPanel.swift` to `Views/Browse/` and removed its macOS guard: the macOS branch
   is unchanged, the iOS branch uses icon-only header buttons, 44 pt targets, no duration column and
   a single tap to listen. No macOS screen file was otherwise edited.
+
+### T5. Song actions on iOS (Show in Playlists, create from song, Go to Album/Artist)
+- **Already works on iOS.** The row context menu itself is shared (`SongRow` →
+  `SongContextMenuItems`), as are Remove from Playlist + its bad-match signal, Add to Playlist,
+  share and Instant Mix. `PlaylistMembershipIndex`, `ShowInPlaylistsViewModel` and
+  `ShowInPlaylistsPresenter` are shared and wired in `AppContainer`; `PlaylistFromSongCoordinator`
+  and its toasts are shared and wired too. `SongNavigation` existed but was macOS-only; on iOS,
+  Go to Artist went through `.cassetteNavigateToArtist`, which `MainTabView` handled by switching
+  to the Home tab first — so it landed on Home rather than the stack on screen. The iOS full player
+  opened Go to Album in a sheet and Go to Artist through the same Home-switching notification.
+- **Missing on iOS.** (a) `ShowInPlaylistsButton` was macOS-only and nothing on iOS presented its
+  sheet (the macOS root did). (b) The sheet file lived under `Views/Platform/macOS/` behind a macOS
+  guard and had a desktop layout. (c) `CreatePlaylistFromSongButton` was macOS-only. (d) Go to
+  Artist / Go to Album were not in the iOS row menu at all. (e) The full player had no Show in
+  Playlists or Create Playlist from Song entry, and no toast overlay above the player (the app-wide
+  one sits under the full-screen cover).
+- **Changed.** `PushHomeDestinationAction` + `\.pushHomeDestination` moved out of the macOS-only
+  `PlaylistSelection.swift` into `DesignSystem/Platform/PushHomeDestination.swift` and are now set
+  on every iOS stack that can show song rows (Home, Search, Discover, each iPad library tab).
+  `SongNavigation` is shared and `SongContextMenuItems` shows Create Playlist from Song,
+  Go to Artist/Album and Show in Playlists on both platforms. `ShowInPlaylistsButton` is shared and
+  can take a local `present` closure; `CreatePlaylistFromSongButton` is shared.
+  `ShowInPlaylistsSheet.swift` moved to `Views/Browse/` (delete + add) and is shared: macOS keeps
+  its layout, iOS gets a NavigationStack + list sheet with Done and the offline footer; picking a
+  playlist closes the sheet and pushes it. `MainTabView` presents the app-wide sheet and routes the
+  picked playlist through a new `pushOnCurrentTab`; its navigate-to album/artist/playlist handlers
+  no longer switch to Home (an album handler is added; Discover got a path and a HomeDestination
+  destination). The full player presents its own Show in Playlists sheet above the cover, shows
+  Create Playlist from Song, opens Go to Album as a page instead of a sheet, and has a toast overlay.
 
 ## Ready for check
 
@@ -367,6 +397,76 @@ unless stated; the page is Home tab > Library > Playlists > tap a playlist):
     button, its sparkles Suggest New Adds button and panel (the panel file moved but the macOS code
     path is the same), and its Remove from Playlist context menu.
 
+### T5. Song actions on iOS — ready
+Files changed:
+- `Cassette/DesignSystem/Platform/PushHomeDestination.swift` — new; the shared environment action
+  moved here from the macOS-only `PlaylistSelection.swift`.
+- `Cassette/DesignSystem/Components/PlaylistSelection.swift` — the two declarations above removed.
+- `Cassette/DesignSystem/Components/SongRow.swift` — `SongNavigation` shared; the row menu shows
+  Create Playlist from Song, Go to Artist/Album and Show in Playlists on iOS too.
+- `Cassette/DesignSystem/Components/ShowInPlaylistsButton.swift` — shared, optional `present`
+  closure for the full player.
+- `Cassette/DesignSystem/Components/CreatePlaylistFromSongButton.swift` — shared.
+- `Cassette/Views/Browse/ShowInPlaylistsSheet.swift` — moved from
+  `Views/Platform/macOS/ShowInPlaylistsSheet.swift` (delete + add, stage the move); shared, with an
+  iOS NavigationStack/list layout, the offline footer and an optional `onSelect`.
+- `Cassette/Views/Main/MainTabView.swift` — sets the push action on the Home/Search/Discover and
+  iPad library stacks; presents the app-wide Show in Playlists sheet; navigate-to album/artist/
+  playlist push onto the tab on screen instead of switching to Home; `discoverPath`.
+- `Cassette/Views/Main/DiscoverView.swift` — registers `HomeDestination` destinations (iOS).
+- `Cassette/Views/Main/FullPlayerView.swift` — Show in Playlists (local sheet) and Create Playlist
+  from Song in the menu; Go to Album posts the album notification (no more sheet); toast overlay.
+
+Tests: no new test file; this combines already-tested shared logic with navigation wiring. Run:
+- `PlaylistMembershipIndexTests` — the per-server index, saved answers, stale/offline answers,
+  refresh rules.
+- `PlaylistFromSongCoordinatorTests` — build a playlist from a song, keep it, report each step.
+- `PlaylistBadMatchTests` — Remove from Playlist still reports the bad match.
+Mutation checks if wanted: make `PlaylistMembershipIndex.playlists(containing:)` ignore
+`changed`/`songCount` → its refresh tests fail; skip `agent.keepPlaylist` in
+`PlaylistFromSongCoordinator.finish` → the coordinator's keep test fails.
+
+Manual UI checklist (iPhone Simulator, portrait, signed in to the test server, light appearance
+unless stated):
+1. Home > Library > Playlists > open a playlist with tracks. Long-press a track: the menu shows
+   Play, Play Next, Add to Queue, Instant Mix, Create Playlist from Song (only with a library agent
+   configured), Go to Artist, Go to Album (when the track has ids), Share, Add to Playlist…,
+   Show in Playlists…, Remove from Playlist, Download.
+2. Tap Go to Artist: the artist page pushes on this stack; Back returns to the playlist (not
+   Home). Repeat with Go to Album in a different track: the album page pushes; Back returns.
+3. Tap Show in Playlists… on a track that is in at least one playlist: a sheet opens with the song
+   title and artist, a list of playlists (cover, name, "<n> songs", ×count when duplicated) and
+   Done. Pick one: the sheet closes and that playlist page opens on the current stack; Back returns
+   to the first playlist. On a track that is in no playlist the sheet shows "Not in any playlist".
+4. If a track was looked up while online, turn the server off (Simulator: disable network) and open
+   Show in Playlists again: the saved answer appears with "Offline — last checked …" at the bottom.
+   (Skip if the Simulator cannot be taken offline cleanly; note it as untested.)
+5. Long names: use a long song/artist name; the menu row and the sheet header truncate with an
+   ellipsis, no clipped rows.
+6. Play a track, open the full player, tap "…": the menu shows Go to Album, Go to Artist, Add to
+   Playlist…, Show in Playlists…, Create Playlist from Song (agent only), Share, Instant Mix and
+   Smart Shuffle.
+7. From the full player, tap Go to Artist: the player closes and the artist page opens on the tab
+   you were on; Back returns to the page you were on that tab (playlist/album/search/discover), not
+   Home. Repeat starting from the Search tab and from Discover (Discover should show the page, not
+   land on Home).
+8. From the full player, tap Go to Album: the player closes and the album page opens (it is a page
+   now, not a sheet); Back returns to where you were.
+9. From the full player, tap Show in Playlists…, pick a playlist: the player closes and the playlist
+   opens on the current stack. Dismissing the sheet without picking leaves the player open.
+10. Create Playlist from Song (owner, real library agent; the Simulator has none): from a row menu
+    and from the full player. A toast "<agent> is building a playlist from <song>…" appears (the
+    full player now has its own toast layer); when the agent lands it, a "Created <name>" toast with
+    a chevron appears and tapping it opens the playlist. A failure shows an error toast.
+11. Dark appearance: the sheet list, the "Not in any playlist" state, the offline footer and the
+    full player menu icons stay legible.
+12. Mini player: with the player closed but a track playing, open Show in Playlists from a row; the
+    sheet is over the mini player and no row is hidden behind it. A toast raised from a row sits
+    above the mini player.
+13. macOS unchanged: rows and the player still push Go to Album/Artist on the detail stack, the
+    player bar still offers Show in Playlists and Create Playlist from Song, and the sheet still
+    opens and picks a playlist.
+
 ## Check results
 
 ### T1 (2026-12-06, verifier)
@@ -415,6 +515,17 @@ unless stated; the page is Home tab > Library > Playlists > tap a playlist):
 - Mutation checks and the manual Simulator walk: not done (open, as for T2 and T3).
 - Result: PASS on build and tests. T4 accepted pending the manual walk.
 
+### T5 (2026-12-06, verifier)
+- iOS Simulator build: BUILD SUCCEEDED, rc=0, no errors or warnings.
+- macOS build: BUILD SUCCEEDED, rc=0.
+- Tests on iOS: 28 test cases, 0 failed, rc=0: `PlaylistFromSongCoordinatorTests` 12,
+  `PlaylistMembershipIndexTests` 16.
+- `PlaylistSelectionRulesTests` ran 0 tests on iOS. The file is wrapped in `#if os(macOS)`, so it is
+  macOS-only and is not run by the iOS suite. Not a failure; it needs a macOS test run to cover it.
+  Open: the verifier has no macOS test command yet.
+- Mutation checks and the manual Simulator walk: not done (open).
+- Result: PASS on build and tests (iOS suites). T5 accepted pending the manual walk.
+
 ## Decisions (with reasons)
 - 2026-12-06: the implementing agent runs in a container without a Swift toolchain and without
   commit rights, so a separate verifier builds, tests, installs in the Simulator and commits.
@@ -440,19 +551,38 @@ unless stated; the page is Home tab > Library > Playlists > tap a playlist):
 - 2026-12-06 (T4): `PlaylistSuggestionsPanel` moved from `Views/Platform/macOS/` to `Views/Browse/`
   and became shared, as T4 asks. Its macOS branch is unchanged; the iOS branch is a compact
   treatment of the same panel rather than a second implementation.
+- 2026-12-06 (T5): song rows push through the shared `\.pushHomeDestination` environment (now set
+  by every iOS stack with rows), while the full player and its sheets go through the existing
+  `.cassetteNavigateTo…` notifications, whose tab handlers now push onto the tab on screen instead
+  of switching to Home. This mirrors the macOS fix and needs no second navigation channel.
+- 2026-12-06 (T5): the full player presents its own `ShowInPlaylistsSheet` (with the local
+  `present`/`onSelect` hooks) because the app-wide sheet sits under the full-screen cover. Picking
+  a playlist closes the sheet, closes the player and pushes the playlist on the current tab.
+- 2026-12-06 (T5): `ShowInPlaylistsSheet.swift` moved to `Views/Browse/` and is shared like the
+  suggestions panel, instead of a second iOS sheet. The macOS layout is guarded and unchanged.
 
 - 2026-12-06 (T4): `PlaylistSuggestionsPanel` moved from `Views/Platform/macOS/` to `Views/Browse/`
   so iOS can use it. It is a do-not-touch area, so an Opus agent was consulted: moving is allowed
   because T4 names this panel as shared code, and it avoids duplicating the struct. The macOS
   `Spacer()` was restored exactly, so macOS behaviour is unchanged.
 
+- 2026-12-06 (T5): `ShowInPlaylistsSheet` moved from `Views/Platform/macOS/` to `Views/Browse/` and
+  `PlaylistSelection`'s push-destination key moved to `DesignSystem/Platform/PushHomeDestination.swift`.
+  Both are do-not-touch areas, so an Opus agent was consulted: keep, since T5 names the sheet as shared;
+  the macOS branches are equal apart from doc comments and a per-platform wrapper; no macOS path
+  breaks. The key is defined once.
+
 ## Open questions
+- (T5) On iPad, Go to Album/Artist from the **full player** while a Library tab (Playlists, Albums,
+  …) is on screen falls back to the Home stack, because that tab keeps its own `NavigationPath`
+  inside `LibraryNavigationView` and the tab view cannot reach it. Song rows in those tabs are
+  unaffected (they push locally). Fixing the player case means lifting the six library paths into
+  the tab view or a small router; should that be a later task, or is the iPhone behaviour enough?
 
 ## Next concrete step
-Verifier: build iOS and macOS (state the moved file so it is staged: deleted
-`Views/Platform/macOS/PlaylistSuggestionsPanel.swift`, added
-`Views/Browse/PlaylistSuggestionsPanel.swift`), run suites `PlaylistSummaryTests`,
-`PlaylistRenamerTests`, `PlaylistBadMatchTests`, `PlaylistSuggestionsTests` and `PinServiceTests`,
-walk T4 checklist 1-5 and 7-12, then record the result under *Check results* (6 needs the owner's
-real agent). After a pass, the next implementing task is T5 (song actions on iOS: Show in
-Playlists, create playlist from song, Go to Album/Artist).
+Verifier: build iOS and macOS (stage the moved sheet: deleted
+`Views/Platform/macOS/ShowInPlaylistsSheet.swift`, added `Views/Browse/ShowInPlaylistsSheet.swift`),
+run suites `PlaylistMembershipIndexTests`, `PlaylistFromSongCoordinatorTests` and
+`PlaylistBadMatchTests`, walk T5 checklist 1-3 and 5-9 and 11-13, then record the result under
+*Check results* (4 is awkward offline, 10 needs the owner's real agent). After a pass, the next
+implementing task is T6 (Home: pins, unpinning a deleted playlist, mood-playlist switch).

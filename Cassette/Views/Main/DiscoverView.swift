@@ -84,6 +84,10 @@ struct DiscoverView: View {
                 in: freshReleaseZoomNamespace
             )
         }
+        // Go to Album/Artist from the full player while Discover is the tab on screen.
+        .navigationDestination(for: HomeDestination.self) { destination in
+            HomeDestinationView(destination: destination)
+        }
         #else
         .sheet(isPresented: Binding(
             get: { selectedRelease != nil },

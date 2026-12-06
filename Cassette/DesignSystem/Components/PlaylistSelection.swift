@@ -16,16 +16,8 @@ import SwiftUI
 // context menu for a single playlist.
 
 extension EnvironmentValues {
-    /// Pushes onto the detail column's navigation stack, for views that cannot use a
-    /// NavigationLink because a single click must select instead of open.
-    @Entry var pushHomeDestination: PushHomeDestinationAction? = nil
     /// The Playlists screen's selection and what can be done with it; nil elsewhere.
     @Entry var playlistSelection: PlaylistSelectionContext? = nil
-}
-
-struct PushHomeDestinationAction {
-    let push: (HomeDestination) -> Void
-    func callAsFunction(_ destination: HomeDestination) { push(destination) }
 }
 
 struct PlaylistSelectionContext {

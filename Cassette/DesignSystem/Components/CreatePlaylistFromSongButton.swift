@@ -3,7 +3,6 @@
 // Licensed under the Mozilla Public License 2.0.
 // See LICENSE file in the project root for full license information.
 
-#if os(macOS)
 import SwiftUI
 
 /// "Create Playlist from Song" for a song menu: asks the library agent to build a playlist around the song.
@@ -29,4 +28,3 @@ struct CreatePlaylistFromSongButton: View {
         }
     }
 }
-#endif

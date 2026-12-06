@@ -238,13 +238,11 @@ struct SongContextMenuItems: View {
     var onRemoveDownload: (() -> Void)? = nil
     var onRemoveFromPlaylist: (() -> Void)? = nil
     var onAddToPlaylist: ((DisplayableSong) -> Void)? = nil
-    /// Offer "Go to Artist" (macOS). Pass false on the artist's own page, where it would go nowhere new.
+    /// Offer "Go to Artist". Pass false on the artist's own page, where it would go nowhere new.
     var showsGoToArtist: Bool = true
 
     @Environment(\.appContainer) private var container
-    #if os(macOS)
     @Environment(\.pushHomeDestination) private var pushHomeDestination
-    #endif
 
     private var isOnline: Bool { container?.serverState.isOnline == true }
 
@@ -279,7 +277,6 @@ struct SongContextMenuItems: View {
             Label("Instant Mix", systemImage: instantMixSymbol)
         }
 
-        #if os(macOS)
         CreatePlaylistFromSongButton(song: song)
 
         let navigation = SongNavigation(push: pushHomeDestination)
@@ -301,7 +298,6 @@ struct SongContextMenuItems: View {
                 }
             }
         }
-        #endif
 
         Divider()
 
@@ -316,9 +312,7 @@ struct SongContextMenuItems: View {
         }
         .disabled(!isOnline)
 
-        #if os(macOS)
         ShowInPlaylistsButton(song: song)
-        #endif
 
         if let action = onRemoveFromPlaylist {
             Divider()
@@ -360,11 +354,10 @@ struct SongContextMenuItems: View {
     }
 }
 
-#if os(macOS)
 /// Navigation from a song to its artist or album, shared by the row's artist link and the context menu.
 ///
 /// Pushes onto the current section's stack when one is provided (so Back returns to the list), and
-/// otherwise falls back to the app-wide notification, which jumps to Home and pushes there.
+/// otherwise falls back to the app-wide notification, which pushes onto the stack on screen.
 struct SongNavigation {
     let push: PushHomeDestinationAction?
 
@@ -388,6 +381,7 @@ struct SongNavigation {
     }
 }
 
+#if os(macOS)
 /// The artist subtitle as a link: underlined only while hovered, pointing-hand cursor, one click navigates.
 /// Sized to its text, so a click elsewhere on the row still reaches the row (selection / play).
 private struct ArtistLinkText: View {

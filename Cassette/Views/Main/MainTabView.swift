@@ -12,6 +12,7 @@ struct MainTabView: View {
     @State private var searchText = ""
     @State private var searchPath = NavigationPath()
     @State private var homePath = NavigationPath()
+    @State private var discoverPath = NavigationPath()
     @State private var selectedTab: AppTab = .home
     @State private var showingFullPlayer = false
     @Namespace private var playerZoom
@@ -49,6 +50,7 @@ struct MainTabView: View {
                 }
                 .fullScreenCover(isPresented: $showingFullPlayer) {
                     FullPlayerView()
+                        .environment(\.pushHomeDestination, PushHomeDestinationAction(push: pushOnCurrentTab))
                         .cassetteZoomTransition(sourceID: fullPlayerZoomID, in: playerZoom)
                 }
         } else {
@@ -78,6 +80,7 @@ struct MainTabView: View {
                 }
                 .fullScreenCover(isPresented: $showingFullPlayer) {
                     FullPlayerView()
+                        .environment(\.pushHomeDestination, PushHomeDestinationAction(push: pushOnCurrentTab))
                         .cassetteZoomTransition(sourceID: fullPlayerZoomID, in: playerZoom)
                 }
         }
@@ -98,12 +101,14 @@ struct MainTabView: View {
                 NavigationStack(path: $homePath) {
                     HomeView()
                 }
+                .environment(\.pushHomeDestination, PushHomeDestinationAction { homePath.append($0) })
             }
 
             Tab("Discover", systemImage: "sparkles", value: AppTab.discover) {
-                NavigationStack {
+                NavigationStack(path: $discoverPath) {
                     DiscoverView()
                 }
+                .environment(\.pushHomeDestination, PushHomeDestinationAction { discoverPath.append($0) })
             }
 
             #if os(iOS)
@@ -140,6 +145,7 @@ struct MainTabView: View {
                     SearchView(searchQuery: $searchText, path: $searchPath)
                         .navigationTitle("Search")
                 }
+                .environment(\.pushHomeDestination, PushHomeDestinationAction { searchPath.append($0) })
                 .searchable(text: $searchText, prompt: "Artists, albums, songs\u{2026}")
                 #if os(iOS)
                 // The recent searches, offered while the field is focused and empty. Same child view
@@ -156,26 +162,61 @@ struct MainTabView: View {
         .modifier(SidebarAdaptableTabStyle(isEnabled: Self.usesSidebarLayout))
         #endif
         .accentColor(.cassetteAccent)
+        // "Show in Playlists…" from any song row: one sheet at the tab view, pushing the picked
+        // playlist onto the stack on screen.
+        .modifier(ShowInPlaylistsPresentation(presenter: container?.showInPlaylists) { playlist in
+            pushOnCurrentTab(.playlistById(
+                id: playlist.id,
+                name: playlist.name,
+                coverArtId: playlist.coverArt,
+                hasZoomSource: false
+            ))
+        })
 
         .task(id: container?.serverState.isOnline) {
             guard container?.serverState.isOnline == true else { return }
             try? await container?.favoritesService.syncFromServer()
+        }
+        // The three navigate-to notifications push onto the stack on screen. They used to switch to
+        // Home first, which lost the push when the tab already showed a pushed page (the fix the
+        // macOS root got): Back now returns to where the user was.
+        .onReceive(NotificationCenter.default.publisher(for: .cassetteNavigateToAlbum)) { note in
+            guard let id   = note.userInfo?["albumId"]   as? String,
+                  let name = note.userInfo?["albumName"] as? String else { return }
+            let coverArtId = note.userInfo?["coverArtId"] as? String
+            showingFullPlayer = false
+            pushOnCurrentTab(.albumById(id: id, name: name, subtitle: "", coverArtId: coverArtId, hasZoomSource: false))
         }
         .onReceive(NotificationCenter.default.publisher(for: .cassetteNavigateToArtist)) { note in
             guard let id   = note.userInfo?["artistId"]   as? String,
                   let name = note.userInfo?["artistName"] as? String else { return }
             let coverArtId = note.userInfo?["coverArtId"] as? String
             showingFullPlayer = false
-            selectedTab = .home
-            homePath.append(HomeDestination.artistById(id: id, name: name, coverArtId: coverArtId))
+            pushOnCurrentTab(.artistById(id: id, name: name, coverArtId: coverArtId))
         }
         .onReceive(NotificationCenter.default.publisher(for: .cassetteNavigateToPlaylist)) { note in
             guard let id   = note.userInfo?["playlistId"] as? String,
                   let name = note.userInfo?["name"]       as? String else { return }
             let coverArtId = note.userInfo?["coverArtId"] as? String
             showingFullPlayer = false
+            pushOnCurrentTab(.playlistById(id: id, name: name, coverArtId: coverArtId, hasZoomSource: false))
+        }
+    }
+
+    /// Pushes onto the stack of the tab on screen, for a surface that has none of its own: the full
+    /// player, or a sheet opened above it. The iPad library tabs keep their stack inside
+    /// `LibraryNavigationView`, which the tab view cannot reach, so those fall back to Home.
+    private func pushOnCurrentTab(_ destination: HomeDestination) {
+        switch selectedTab {
+        case .home:
+            homePath.append(destination)
+        case .search:
+            searchPath.append(destination)
+        case .discover:
+            discoverPath.append(destination)
+        default:
             selectedTab = .home
-            homePath.append(HomeDestination.playlistById(id: id, name: name, coverArtId: coverArtId, hasZoomSource: false))
+            homePath.append(destination)
         }
     }
 }
@@ -209,6 +250,7 @@ private struct LibraryNavigationView: View {
                     HomeDestinationView(destination: destination)
                 }
         }
+        .environment(\.pushHomeDestination, PushHomeDestinationAction { path.append($0) })
     }
 }
 #endif
