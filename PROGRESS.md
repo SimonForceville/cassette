@@ -13,7 +13,8 @@ Recorded 2026-12-06 on main (d044f2b), iPhone 16 Pro simulator (iOS 18.3), unsig
 
 ## Current state
 - T1 (library agent settings on iOS): passed build, macOS build and tests (see Check results).
-- T2-T8: not started. Next: T2.
+- T2 (search on iOS): implemented, waiting for the verifier's build, tests and check.
+- T3-T8: not started.
 
 ## Gap analysis
 
@@ -38,6 +39,37 @@ Recorded 2026-12-06 on main (d044f2b), iPhone 16 Pro simulator (iOS 18.3), unsig
   `.textContentType(.password)` + `.autocorrectionDisabled()` + iOS-guarded
   `.textInputAutocapitalization(.never)` to Token; added `.navigationBarTitleDisplayModeInline()`
   (shared helper, no-op on macOS). No default address or token was added anywhere.
+
+### T2. Search on iOS (typo-tolerant search, recent searches, add music)
+- **Already works on iOS.** The search engine, view model and provider are shared and already wired
+  on iOS: `SearchView.onAppear` builds `SearchViewModel(libraryService:serverState:indexProvider:
+  container?.librarySearchIndexProvider)` and calls `provider.load()`;
+  `AppContainer` creates the provider (line 190) and the `recentSearches` store (line 68) for both
+  platforms. Recording a recent search also already runs on iOS through the shared `SearchView`
+  (on opening an artist/album result, on playing a song result, and after the 2.5 s dwell).
+  `FuzzySearch`, `LibrarySearchIndex`, `LibrarySearchIndexProvider`, `RecentSearchesStore`,
+  `AddToLibraryViewModel` and `AcquisitionTracker` are all shared, and their existing suites run on
+  iOS. So "beatels" finding the right artist and recent searches being *recorded* did not need code;
+  the task's premise (that this is macOS-only) is only half true.
+- **Missing on iOS.** (a) `AddToLibrarySection.swift` was wrapped whole in `#if os(macOS)`, and
+  `SearchView` compiled three macOS-only pieces: the empty-results `SearchNoResultsView` (iOS showed
+  a plain empty state), the `AddToLibrarySection` row after non-empty results, and the
+  `AcquisitionPoller` background that follows jobs. (b) Nothing on iOS ever presented
+  `RecentSearchSuggestions`: only `RootViewMacOS` attached it via `.searchSuggestions`, and the iOS
+  search field (a `Tab(role: .search)` in `MainTabView`) had no submit handler.
+- **Changed.** Removed the file-wide macOS guard from `AddToLibrarySection.swift`. Its one
+  macOS-only piece was opening an in-library candidate: iOS now uses
+  `NavigationLink(value: HomeDestination.albumById(...))` (the search stack already registers that
+  destination) while macOS keeps the `pushHomeDestination` button; the manual chevron stays
+  macOS-only because `NavigationLink` draws the system one on iOS; the trailing "Add" button gets a
+  44 pt minimum hit target on iOS. In `SearchView`, `SearchNoResultsView` is used on both platforms
+  (it still returns the same plain `EmptyStateView` when no agent is configured), the
+  `AddToLibrarySection` row appears after partial results on both, and `AcquisitionPoller` runs on
+  both. In `MainTabView`, the iOS search tab now has
+  `.searchSuggestions { RecentSearchSuggestions(query: searchText) }` next to `.searchable`, and an
+  `.onSubmit(of: .search)` handler records the query for the active server (same store and keys as
+  the dwell path; `RecentSearchSuggestions` remains the only reader, so the SearchView body stays
+  free of new observations).
 
 ## Ready for check
 
@@ -87,6 +119,77 @@ Manual UI checklist (iPhone Simulator, portrait, signed in to the test server):
 11. macOS unchanged: Cassette > Settings > Integrations > Library Agent still opens the sheet with
     the "Close" button and the same fields.
 
+### T2. Search on iOS — ready
+Files changed:
+- `Cassette/Views/Main/AddToLibrarySection.swift` — the whole file is now shared (macOS guard
+  removed); in-library candidates navigate with `NavigationLink` on iOS; iOS 44 pt "Add" target;
+  the manual chevron is macOS-only.
+- `Cassette/Views/Main/SearchView.swift` — `SearchNoResultsView`, the Add to Library row after
+  partial results, and `AcquisitionPoller` are no longer macOS-only.
+- `Cassette/Views/Main/MainTabView.swift` — iOS search tab gets `.searchSuggestions` with
+  `RecentSearchSuggestions` and an `.onSubmit(of: .search)` recorder.
+- `CassetteTests/AddToLibraryTests.swift` — `tracksAndAlbumsAreBothKept` now also asserts the
+  agent's order is preserved (tracks first, then albums).
+
+Tests: no new test file; the task unblocks shared code whose suites already exist and run on iOS.
+Run:
+- `FuzzySearchTests` — suites "Fuzzy search — matching", "Fuzzy search — ranking", "Fuzzy search —
+  albums and artists", "Fuzzy search — merging server results", "Fuzzy search — word scores",
+  "Recent searches". `typos()` covers "swapped and wrong letters forgiven in longer words";
+  `RecentSearchesStoreTests` covers ordering, refinement, limits, per-server and relaunch.
+- `LibrarySearchIndexProviderTests` — suites "Library search index provider" and
+  "SearchViewModel — fuzzy results"; `typoFindsTheTrack()` covers the misspelt-query path end to end.
+- `AddToLibraryTests` — suites "Add to library: finding candidates" (including the tightened order
+  assertion) and "Add to library: following an addition".
+Mutation checks if wanted: remove the `indexProvider:` argument in `SearchView.onAppear` →
+`typoFindsTheTrack` fails; drop the `guard queries.first != cleaned` line in
+`RecentSearchesStore.record` → "newest first, repeats moved to the front whatever their case"
+fails; change `Array(found.prefix(Self.maxCandidates))` to `Array(found.sorted { ... })` → the
+order assertion in `tracksAndAlbumsAreBothKept` fails.
+
+Manual UI checklist (iPhone Simulator, portrait, signed in to the test server; light appearance
+unless stated):
+1. Home tab > tap the Search tab (bottom bar). Tap the search field. With no searches recorded yet
+   the field is empty and the "Search your library" empty state is visible; no "Recent Searches"
+   section yet.
+2. Type a deliberately misspelt artist name from the test library, swapping or dropping one letter
+   in a word of five or more letters (for example `beatels` for "The Beatles", `kendrik lamar` for
+   "Kendrick Lamar"). The "Artists" section lists the correct artist and the "Songs"/"Albums"
+   sections show their matches; the spinner stops and the keyboard stays usable.
+3. Tap that artist result, then tap Back. Clear the field. Tap the field again (focused, empty): a
+   "Recent Searches" suggestion appears with a clock icon and the query from step 2. Tap it: the
+   field fills with that query and the same results come back.
+4. Clear the field again, focus it: the "Recent Searches" suggestion is there, with a "Clear Recent
+   Searches" row. Tap "Clear Recent Searches": the suggestion and that row disappear. Force-quit and
+   relaunch the app, open Search, focus the field: still no recent searches.
+5. Empty state: type `zzzzqqq`. "No results" / "Try a different search term." is shown. With no
+   library agent configured in the Simulator, there is no "Add to Library" section below it.
+6. Keyboard up: with the keyboard visible, type a query that has results and scroll to the bottom of
+   the list — sections and the mini player margin are visible, nothing is hidden behind the
+   keyboard; dismiss the keyboard by scrolling.
+7. Long query: type a 60-character query. The field scrolls horizontally, the row title in any "Add
+   to Library" row truncates with an ellipsis instead of clipping the row, and Back still works.
+8. Dark appearance: switch to dark (Settings > Display & Brightness > Dark), repeat steps 2 and 5:
+   sections, the "No results" state and the search suggestions are legible.
+9. Mini player: play a track first, then search; scroll a results list to the bottom — the last row
+   stays above the mini player and can be reached.
+10. Real-agent steps (owner, real iPhone; the Simulator has no agent): configure the library agent in
+    Settings, then search for something the library does not have. Under "No results" an "Add to
+    Library" section shows a `Find "<query>"` row. Tap it: a spinner shows, then up to six
+    candidates appear — up to 3 tracks first, then up to 3 albums. Track subtitles read
+    "Artist · Album"; album subtitles read "Artist · Album", or "Artist · EP · 2004" / "Artist ·
+    Single · 2004" / "Artist · Compilation · 2004". Tap "Add" on a new candidate: the row shows
+    "Queued", then "Downloading…" / "Importing…", then "Added" (or "Added 3/10", or "Failed"); a
+    toast "Added <title>" appears when it lands. A candidate already in the library shows
+    "In Library"; tapping that row opens its album page on the iOS navigation stack (Back returns
+    to search). Changing the query resets the section to the `Find` row.
+11. Also with the agent configured, search a query that *does* have results and scroll to the
+    bottom: an "Add to Library" section with the `Find` row follows the songs, and is not hidden
+    behind the mini player.
+12. macOS unchanged: open the macOS search sidebar; with the field empty the recent searches still
+    appear as suggestions; typing still merges fuzzy results; the Add to Library section still
+    appears and starts an addition.
+
 ## Check results
 
 ### T1 (2026-12-06, verifier)
@@ -100,13 +203,40 @@ Manual UI checklist (iPhone Simulator, portrait, signed in to the test server):
   in `DesignSystem/Platform/NavigationTitle+Cassette.swift`.
 - Result: PASS on build and tests. T1 accepted.
 
+### T2 (2026-12-06, verifier)
+- iOS Simulator build: BUILD SUCCEEDED, rc=0. The build filter printed no warnings from the app target.
+- macOS build: BUILD SUCCEEDED, rc=0.
+- Tests: 45 test cases, 0 failed, rc=0 (suites by their Swift type names: `FuzzySearchMatchingTests` 10,
+  `FuzzySearchRankingTests` 5, `FuzzySearchDerivedTests` 3, `FuzzySearchMergeTests` 4, `FuzzyWordMatchTests` 5,
+  `RecentSearchesStoreTests` 4, `LibrarySearchIndexProviderTests` 5, `SearchViewModelFuzzyTests` 3,
+  `AddToLibraryViewModelTests` 6).
+- Note for the implementer: the suite names in the Ready-for-check entry are display names. The test
+  filter takes type names (`FuzzySearchMatchingTests`, not "Fuzzy search — matching"). A filter that
+  matches nothing still prints success, so always count the lines.
+- Test-target warnings: `SongsLibraryCacheTests.swift` prints "main actor-isolated property 'now' can not
+  be referenced from a Sendable closure". That file is not changed on this branch, so it predates T2.
+  Logged as an open question, not fixed here.
+- Not done in this check: the mutation checks (the verifier breaks one line to see a test fail) and the
+  manual Simulator walk (checklist 1-9). Both are open.
+- Result: PASS on build and tests. T2 accepted pending the manual walk.
+
 ## Decisions (with reasons)
 - 2026-12-06: the implementing agent runs in a container without a Swift toolchain and without
   commit rights, so a separate verifier builds, tests, installs in the Simulator and commits.
 - 2026-12-06: new iOS-only views go in `Cassette/Views/Platform/iOS/`; shared logic stays shared.
+- 2026-12-06 (T2): in-library library-agent candidates navigate with `NavigationLink(value:
+  HomeDestination.albumById(...))` on iOS instead of extending the macOS-only
+  `pushHomeDestination` environment to iOS. The search stack already registers that destination, so
+  this is the smaller change; T5 can unify the two when "Go to Album" is ported.
+- 2026-12-06 (T2): recent searches on iOS reuse the macOS `RecentSearchSuggestions` view through
+  `.searchSuggestions`, rather than adding a second list to the empty search content. It stays the
+  only view that reads `RecentSearchesStore`, which keeps search navigation free of the
+  observation cascade documented at the top of `SearchView.swift`.
 
 ## Open questions
 
 ## Next concrete step
-Implementing agent: start T2 (typo-tolerant search and recent searches on iOS). Begin with the gap
-analysis: `git show main:Cassette/Services/FuzzySearch.swift` is not needed; read `rg -n "FuzzySearch|LibrarySearchIndex|RecentSearchesStore" Cassette` first.
+Verifier: build iOS and macOS, run suites `FuzzySearchTests`, `LibrarySearchIndexProviderTests` and
+`AddToLibraryTests`, walk T2 checklist 1-9 (10-12 need a real agent or the Mac), then record the
+result under *Check results*. After a pass, the next implementing task is T3 (playlist list folders
+on iOS).

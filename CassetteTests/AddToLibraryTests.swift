@@ -95,6 +95,8 @@ struct AddToLibraryViewModelTests {
         }
         #expect(candidates.count == 6)
         #expect(candidates.filter { $0.kind == .album }.count == 3)
+        // The agent sends tracks first; that order is what the section shows.
+        #expect(candidates.map(\.kind) == [.track, .track, .track, .album, .album, .album])
     }
 
     @Test func subtitlesNameTheAlbumOrTheReleaseType() {

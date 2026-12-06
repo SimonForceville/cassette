@@ -3,11 +3,10 @@
 // Licensed under the Mozilla Public License 2.0.
 // See LICENSE file in the project root for full license information.
 
-#if os(macOS)
 import SwiftUI
 
-// The "Add to Library" part of macOS search: asks the library agent for candidates when the user
-// clicks, and follows the additions it starts.
+// The "Add to Library" part of search, on both platforms: asks the library agent for candidates
+// when the user clicks, and follows the additions it starts.
 //
 // Both views here read @Observable state (the agent service, the tracker, the view model), so they
 // must stay children: SearchView's body must never observe any of it (see the warning at the top of
@@ -165,7 +164,9 @@ private struct CandidateRow: View {
     let tracker: AcquisitionTracker
 
     @Environment(\.appContainer) private var container
+    #if os(macOS)
     @Environment(\.pushHomeDestination) private var pushHomeDestination
+    #endif
 
     private var subtitle: String {
         AddToLibraryViewModel.subtitle(for: candidate)
@@ -182,11 +183,18 @@ private struct CandidateRow: View {
             trailing
         }
         if let albumId = openableAlbumId {
+            let destination = HomeDestination.albumById(
+                id: albumId, name: candidate.album ?? candidate.title,
+                subtitle: "", coverArtId: nil, hasZoomSource: false
+            )
+            #if os(macOS)
             Button {
-                pushHomeDestination?(.albumById(id: albumId, name: candidate.album ?? candidate.title,
-                                                subtitle: "", coverArtId: nil, hasZoomSource: false))
+                pushHomeDestination?(destination)
             } label: { row }
             .buttonStyle(.plain)
+            #else
+            NavigationLink(value: destination) { row }
+            #endif
         } else {
             row
         }
@@ -211,7 +219,10 @@ private struct CandidateRow: View {
         if candidate.availability == .inLibrary {
             HStack(spacing: CassetteSpacing.xs) {
                 Text("In Library")
+                #if os(macOS)
+                // On iOS the NavigationLink draws the system chevron for the whole row.
                 if openableAlbumId != nil { Image(systemName: "chevron.right") }
+                #endif
             }
             .font(.cassetteCaption)
             .foregroundStyle(.secondary)
@@ -236,7 +247,10 @@ private struct CandidateRow: View {
                     }
                 }
             }
+            #if os(iOS)
+            // The row is 56 pt tall; a bare text label would leave a target well under 44 pt.
+            .frame(minWidth: 44, minHeight: 44)
+            #endif
         }
     }
 }
-#endif

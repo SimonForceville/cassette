@@ -114,15 +114,7 @@ struct SearchView: View {
                 )
             } else if let vm = viewModel, !vm.isSearching,
                       let results = vm.searchResults, results.isEmpty {
-                #if os(macOS)
                 SearchNoResultsView(query: trimmed)
-                #else
-                EmptyStateView(
-                    systemImage: "magnifyingglass",
-                    title: "No results",
-                    subtitle: "Try a different search term."
-                )
-                #endif
             } else {
                 List {
                     if let vm = viewModel {
@@ -133,10 +125,8 @@ struct SearchView: View {
                 .miniPlayerBottomMargin()
             }
         }
-        #if os(macOS)
         // Follows additions started from "Add to Library"; a child view, so this body observes nothing new.
         .background { AcquisitionPoller() }
-        #endif
         .navigationDestination(for: ArtistID3.self) { artist in
             HistoryRecordingView {
                 await container?.searchHistoryService.record(
@@ -256,8 +246,9 @@ struct SearchView: View {
             await viewModel?.search(query: searchQuery)
             Logger.ui.debug("[SEARCH-OPEN] task(id:searchQuery) done — \(Int(Date().timeIntervalSince(t0) * 1000))ms")
             // A query left standing over its results was a search, not a pause in typing. The next
-            // keystroke cancels this task, and with it the wait. (The search field's own submit
-            // action is not used: it does not fire for a field placed in the macOS sidebar.)
+            // keystroke cancels this task, and with it the wait. (The field's own submit action is
+            // not relied on: it does not fire for the field placed in the macOS sidebar. iOS also
+            // records on submit, from MainTabView's search tab.)
             if viewModel?.searchResults?.isEmpty == false,
                (try? await Task.sleep(for: Self.recentSearchDwell)) != nil {
                 recordRecentSearch()
@@ -308,9 +299,7 @@ struct SearchView: View {
                 onAddToPlaylist: { s in songToAddToPlaylist = s },
                 onPlay: { recordRecentSearch() }
             )
-            #if os(macOS)
             AddToLibrarySection(query: searchQuery.trimmingCharacters(in: .whitespaces))
-            #endif
         }
     }
 

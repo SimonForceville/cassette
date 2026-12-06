@@ -141,6 +141,15 @@ struct MainTabView: View {
                         .navigationTitle("Search")
                 }
                 .searchable(text: $searchText, prompt: "Artists, albums, songs\u{2026}")
+                #if os(iOS)
+                // The recent searches, offered while the field is focused and empty. Same child view
+                // as macOS: only it observes the store, never MainTabView or SearchView.
+                .searchSuggestions { RecentSearchSuggestions(query: searchText) }
+                .onSubmit(of: .search) {
+                    guard let serverId = container?.serverState.activeServer?.id.uuidString else { return }
+                    container?.recentSearches.record(searchText, serverId: serverId)
+                }
+                #endif
             }
         }
         #if os(iOS)
