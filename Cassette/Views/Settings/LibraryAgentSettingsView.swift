@@ -42,7 +42,16 @@ struct LibraryAgentSettingsView: View {
                 TextField("Address", text: $address, prompt: Text(verbatim: "http://192.0.2.10:8080"))
                     .textContentType(.URL)
                     .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                    #endif
                 SecureField("Token", text: $token)
+                    .textContentType(.password)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
             } header: {
                 Text("Connection")
             } footer: {
@@ -68,6 +77,7 @@ struct LibraryAgentSettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Library Agent")
+        .navigationBarTitleDisplayModeInline()
         #if os(macOS)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {

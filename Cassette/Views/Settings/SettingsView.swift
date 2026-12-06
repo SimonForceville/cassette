@@ -86,6 +86,15 @@ struct SettingsView: View {
                 }
             }
             NavigationLink {
+                LibraryAgentSettingsView()
+            } label: {
+                Label {
+                    Text("Library Agent")
+                } icon: {
+                    SettingsIcon(systemImage: "wand.and.sparkles", color: .purple)
+                }
+            }
+            NavigationLink {
                 AudioMuseSettingsView()
             } label: {
                 Label {
