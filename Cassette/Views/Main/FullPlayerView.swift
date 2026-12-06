@@ -45,6 +45,9 @@ struct FullPlayerView: View {
     @State private var vm = FullPlayerViewModel()
     @State private var showLyrics = false
     @State private var surface: PlayerSurface = .player
+    /// Up Next or History in the queue surface, remembered between openings (same key the macOS
+    /// queue uses).
+    @AppStorage("cassette.queueShowsHistory") private var showsHistory = false
     @State private var lyricsViewModel: LyricsViewModel?
     @Namespace private var morphNS
 
@@ -197,15 +200,23 @@ struct FullPlayerView: View {
             VStack(spacing: CassetteSpacing.l) {
                 if showingQueue {
                     queuePills(playerState)
-                    upNextHeader(playerState)
-                    InlineQueueList(
-                        playerState: playerState,
-                        contentColor: vm.contentColor,
-                        secondaryContentColor: vm.secondaryContentColor,
-                        loadArtwork: true
-                    )
-                    .environment(\.colorScheme, vm.isLightBackground ? .light : .dark)
-                    queueStatusLine(playerState)
+                    queueSegmentPicker
+                        .environment(\.colorScheme, vm.isLightBackground ? .light : .dark)
+                    if showsHistory {
+                        ListeningHistoryView()
+                            .environment(\.colorScheme, vm.isLightBackground ? .light : .dark)
+                            .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
+                    } else {
+                        upNextHeader(playerState)
+                        InlineQueueList(
+                            playerState: playerState,
+                            contentColor: vm.contentColor,
+                            secondaryContentColor: vm.secondaryContentColor,
+                            loadArtwork: true
+                        )
+                        .environment(\.colorScheme, vm.isLightBackground ? .light : .dark)
+                        queueStatusLine(playerState)
+                    }
                 } else if showLyrics, let lyricsViewModel {
                     LyricsView(viewModel: lyricsViewModel)
                         .frame(maxHeight: .infinity)
@@ -510,26 +521,48 @@ struct FullPlayerView: View {
                 .padding(.horizontal, CassetteSpacing.l)
                 .padding(.vertical, CassetteSpacing.m)
 
-            upNextHeader(playerState)
+            queueSegmentPicker
                 .padding(.horizontal, CassetteSpacing.l)
-                .padding(.bottom, CassetteSpacing.xs)
+                .padding(.bottom, CassetteSpacing.m)
+                .environment(\.colorScheme, vm.isLightBackground ? .light : .dark)
 
-            InlineQueueList(
-                playerState: playerState,
-                contentColor: vm.contentColor,
-                secondaryContentColor: vm.secondaryContentColor,
-                // Only mounted while the queue is shown (no opacity-0 pre-mount), so always load artwork.
-                loadArtwork: true
-            )
-            // The iOS reorder grip is the system edit-mode control — pin its light/dark rendering to the
-            // cover's luminance so it stays legible in lockstep with the row text on every cover.
-            .environment(\.colorScheme, vm.isLightBackground ? .light : .dark)
-            .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
+            if showsHistory {
+                ListeningHistoryView()
+                    .environment(\.colorScheme, vm.isLightBackground ? .light : .dark)
+                    .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
+            } else {
+                upNextHeader(playerState)
+                    .padding(.horizontal, CassetteSpacing.l)
+                    .padding(.bottom, CassetteSpacing.xs)
 
-            queueStatusLine(playerState)
-                .padding(.horizontal, CassetteSpacing.l)
-                .padding(.vertical, CassetteSpacing.s)
+                InlineQueueList(
+                    playerState: playerState,
+                    contentColor: vm.contentColor,
+                    secondaryContentColor: vm.secondaryContentColor,
+                    // Only mounted while the queue is shown (no opacity-0 pre-mount), so always load artwork.
+                    loadArtwork: true
+                )
+                // The iOS reorder grip is the system edit-mode control — pin its light/dark rendering to the
+                // cover's luminance so it stays legible in lockstep with the row text on every cover.
+                .environment(\.colorScheme, vm.isLightBackground ? .light : .dark)
+                .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
+
+                queueStatusLine(playerState)
+                    .padding(.horizontal, CassetteSpacing.l)
+                    .padding(.vertical, CassetteSpacing.s)
+            }
         }
+    }
+
+    /// Queue or History, over the player's dominant colour. The queue is the player's "Up Next"
+    /// surface; History is this device's plays by day.
+    private var queueSegmentPicker: some View {
+        Picker("", selection: $showsHistory) {
+            Text("Queue").tag(false)
+            Text("History").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
     }
     #endif
 

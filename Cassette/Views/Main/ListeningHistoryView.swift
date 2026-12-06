@@ -3,13 +3,12 @@
 // Licensed under the Mozilla Public License 2.0.
 // See LICENSE file in the project root for full license information.
 
-#if os(macOS)
 import SwiftUI
 import OSLog
 
-/// What was played on this Mac, newest first, grouped by day: the plays Cassette already records
-/// for Wrapped (30 seconds or more, or played to the end). Double-click plays a song again; the
-/// right-click menu has the usual song actions (Play Next, Add to Queue, Go to Album, ...).
+/// What was played on this device, newest first, grouped by day: the plays Cassette already records
+/// for Wrapped (30 seconds or more, or played to the end). Tap (or double-click on the Mac) plays a
+/// song again; the context menu has the usual song actions (Play Next, Add to Queue, Go to Album, …).
 struct ListeningHistoryView: View {
     @Environment(\.appContainer) private var container
     @State private var days: [HistoryDay] = []
@@ -36,11 +35,18 @@ struct ListeningHistoryView: View {
                         Section(day.title) {
                             ForEach(day.plays) { play in
                                 HistoryRow(play: play)
+                                    #if os(iOS)
+                                    .listRowBackground(Color.clear)
+                                    #endif
                             }
                         }
                     }
                 }
                 .listStyle(.plain)
+                #if os(iOS)
+                // Shown over the full player's dominant colour, not a system background.
+                .scrollContentBackground(.hidden)
+                #endif
             }
         }
         // A play is recorded when its track ends or is skipped, so a track change is when the
@@ -164,18 +170,30 @@ private struct HistoryRow: View {
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
+        #if os(macOS)
         .onTapGesture(count: 2) {
-            Task {
-                do {
-                    try await container?.playerService.play(tracks: [play.song], startIndex: 0)
-                } catch {
-                    Logger.player.error("[PLAYBACK] play from history failed: \(error, privacy: .public)")
-                }
-            }
+            playSong()
         }
+        #else
+        .onTapGesture {
+            HapticFeedback.light.trigger()
+            playSong()
+        }
+        #endif
         .contextMenu {
             SongContextMenuItems(song: play.song)
         }
     }
+
+    /// Named `playSong`, not `play`: `play` is this row's stored `HistoryPlay`, and a method of the
+    /// same name is an invalid redeclaration.
+    private func playSong() {
+        Task {
+            do {
+                try await container?.playerService.play(tracks: [play.song], startIndex: 0)
+            } catch {
+                Logger.player.error("[PLAYBACK] play from history failed: \(error, privacy: .public)")
+            }
+        }
+    }
 }
-#endif

@@ -3,7 +3,6 @@
 // Licensed under the Mozilla Public License 2.0.
 // See LICENSE file in the project root for full license information.
 
-#if os(macOS)
 import Testing
 import Foundation
 @testable import Cassette
@@ -47,4 +46,3 @@ struct ListeningHistoryTests {
         #expect(song.duration == 200)
     }
 }
-#endif

@@ -17,8 +17,9 @@ Recorded 2026-12-06 on main (d044f2b), iPhone 16 Pro simulator (iOS 18.3), unsig
 - T3 (playlist list on iOS): passed build, macOS build and 33 tests (see Check results).
 - T4 (playlist page on iOS): passed build, macOS build and 28 tests (see Check results).
 - T5 (song actions on iOS): passed build, macOS build and 28 tests (see Check results).
-- T6 (Home on iOS): implemented, waiting for the verifier's build, tests and check.
-- T7-T8: not started.
+- T6 (Home on iOS): passed build, macOS build and 30 tests (see Check results).
+- T7 (listening history on iOS): implemented, waiting for the verifier's build, tests and check.
+- T8: not started.
 
 ## Gap analysis
 
@@ -171,6 +172,23 @@ Recorded 2026-12-06 on main (d044f2b), iPhone 16 Pro simulator (iOS 18.3), unsig
   pin/unpin toolbar button that pins the artist and shows the confirmation. `SettingsView` gains a
   "Mood Playlists" section with the same `@AppStorage(MoodPreferences.enabledKey)` toggle and
   footer text as the macOS tab.
+
+### T7. Listening history and queue on iOS
+- **Already works on iOS.** The plays themselves are recorded by the shared `StatsService` /
+  `PlayerService` path, and the grouping logic (`HistoryDay.group`, `HistoryDay.title`,
+  `DisplayableSong(event:)`) is shared and has tests. `QueueView`'s iOS branch already holds the
+  queue list, but the full player's inline queue is `InlineQueueList` with `queuePills` and a themed
+  surface; it does not use `QueueView`. The macOS `QueueView` already has an Up Next/History
+  segmented picker to copy.
+- **Missing on iOS.** `ListeningHistoryView.swift` was wrapped in `#if os(macOS)` (and its rows used
+  double-click), so no iOS surface could show it; the iOS full player's inline queue had no History
+  segment. `ListeningHistoryTests.swift` was also macOS-only, so the grouping ran 0 tests on iOS.
+- **Changed.** `ListeningHistoryView` is shared: the row uses single tap on iOS (haptic) and keeps
+  the Mac's double-click; the iOS list hides the system list background so the player's dominant
+  colour shows; the context menu stays the shared `SongContextMenuItems`. `FullPlayerView` gained a
+  `@AppStorage("cassette.queueShowsHistory")` Queue/History segmented picker on both the flowing
+  (iPhone) and wide (iPad) queue surfaces; History replaces the queue list while the pills and track
+  header stay. `ListeningHistoryTests` was unguarded so the iOS suite runs the grouping tests.
 
 ## Ready for check
 
@@ -537,7 +555,57 @@ unless stated):
     playlist delete, the mood switch in macOS Settings > Integrations, and no Smart Shuffle card on
     Home.
 
+### T7. Listening history on iOS — ready
+Files changed:
+- `Cassette/Views/Main/ListeningHistoryView.swift` — shared (macOS guard removed): single tap on
+  iOS, double-click kept on macOS; iOS hides the list background over the player's colour; same
+  rows and context menu.
+- `Cassette/Views/Main/FullPlayerView.swift` — Queue/History segmented picker in the inline queue
+  (flowing and wide layouts), remembered under `cassette.queueShowsHistory`; History swaps the
+  queue list for `ListeningHistoryView` while the queue pills/header stay.
+- `CassetteTests/ListeningHistoryTests.swift` — unguarded so the iOS suite runs the grouping tests.
+
+Tests: no new test file; the grouping and song-rebuild logic existed and is now covered on iOS.
+Run `ListeningHistoryTests` (2 tests). Mutation checks if wanted: make `HistoryDay.group` append all
+events to one day → `groupsNewestFirstEventsByDayWithFriendlyTitles` fails; make
+`HistoryDay.title` always return the formatted date → its Today/Yesterday assertions fail.
+
+Manual UI checklist (iPhone Simulator, portrait, signed in to the test server, light appearance
+unless stated):
+1. Play one or two tracks long enough for them to be recorded (about 30 seconds, or let them end).
+2. Open the full player (tap the mini player), then tap the list icon (accessibility label "Queue")
+   in the bottom toolbar. The queue surface appears with a segmented control showing "Queue" and
+   "History", the queue pills (shuffle/repeat/auto-extend) above it and the current track/album
+   header below it.
+3. Tap "History". The queue list is replaced by this device's plays grouped by day: a "Today"
+   section (and "Yesterday"/dated sections if the device has older plays), newest first, each row
+   with cover, title, artist and play time. Text is legible on the player's dominant colour.
+4. Tap a history row: the song starts playing (single tap; a light haptic). Long-press a row: the
+   usual song menu (Play, Play Next, Add to Queue, Go to Artist/Album, Show in Playlists…).
+5. Tap "Queue": the up-next list returns unchanged, with the status line. Close and reopen the full
+   player, and relaunch the app: the chosen segment is remembered.
+6. No history yet (fresh install): "No History Yet" / "Songs you listen to for 30 seconds or more
+   show up here."
+7. Empty queue: select "Queue" with nothing after the current track: "Nothing up next".
+8. Long titles/artists truncate with an ellipsis; the rows are not clipped and the footer transport
+   is not covered.
+9. Light and dark cover art: switch tracks to a light cover then a dark one, open History and check
+   the rows and section headers stay legible (the list follows the cover's luminance).
+10. iPad / regular width (if available): the wide player's queue column shows the same
+    Queue/History picker and the history list.
+11. macOS unchanged: the macOS queue's Up Next/History picker still works and History still opens a
+    song by double-click and the right-click menu.
+
 ## Check results
+
+### T7 (2026-12-06, verifier) — build attempt 1: FAILED, fixed
+- iOS build failed: `Cassette/Views/Main/ListeningHistoryView.swift:188:18: error: invalid
+  redeclaration of 'play()'`. Cause: `HistoryRow` already has a stored property `play:
+  HistoryPlay`, and the new private helper was also called `play()`.
+- Fix (agent, not committed): renamed the helper to `playSong()` and its two call-site tap
+  gestures. Re-read the T7 diff for the same kind of collision: `queueSegmentPicker` and
+  `showsHistory` in `FullPlayerView`, and `HistoryRow` / `HistoryPlay` / `HistoryDay` /
+  `DisplayableSong.init(event:)` are each declared only once. Ready for check again.
 
 ### T1 (2026-12-06, verifier)
 - iOS Simulator build: BUILD SUCCEEDED, rc=0, no warnings or errors printed.
@@ -604,6 +672,16 @@ unless stated):
 - Mutation checks and the manual Simulator walk: not done (open).
 - Result: PASS on build and tests. T6 accepted pending the manual walk.
 
+### T7 (2026-12-06, verifier)
+- First iOS build: FAILED. `Cassette/Views/Main/ListeningHistoryView.swift:188:18: error: invalid
+  redeclaration of 'play()'`. The new `play()` clashed with the `play` property of `HistoryRow`.
+- Fix (implementer): renamed the function to `playSong()` and updated both tap gestures.
+- iOS Simulator build after the fix: BUILD SUCCEEDED, rc=0.
+- macOS build: BUILD SUCCEEDED, rc=0.
+- Tests: `ListeningHistoryTests`, 2 test cases, 0 failed, rc=0.
+- Mutation checks and the manual Simulator walk: not done (open).
+- Result: PASS on build and tests after the fix. T7 accepted pending the manual walk.
+
 ## Decisions (with reasons)
 - 2026-12-06: the implementing agent runs in a container without a Swift toolchain and without
   commit rights, so a separate verifier builds, tests, installs in the Simulator and commits.
@@ -653,6 +731,10 @@ unless stated):
   grid pattern) and from a toolbar button on the artist page (the macOS detail pattern). The mood
   switch uses the same `MoodPreferences.enabledKey` through `@AppStorage`, so the iOS switch and
   the macOS switch are the same stored setting.
+- 2026-12-06 (T7): the iOS queue surface gets its own Queue/History segmented picker (labels
+  "Queue" and "History") inside the full player, rather than reviving the unused iOS `QueueView`.
+  It stores the choice in the same `cassette.queueShowsHistory` key the macOS queue uses.
+  `ListeningHistoryView` is shared, with a tap on iOS and the Mac's double-click preserved.
 
 ## Open questions
 - (T5) On iPad, Go to Album/Artist from the **full player** while a Library tab (Playlists, Albums,
@@ -662,7 +744,8 @@ unless stated):
   the tab view or a small router; should that be a later task, or is the iPhone behaviour enough?
 
 ## Next concrete step
-Verifier: build iOS and macOS, run suites `PinServiceArtistTests` and `MoodPlaylistServiceTests`,
-walk T6 checklist 1-4 and 6-11 (5 is covered by shared code but is worth a quick pass, 6's weekly
-sync is an owner/real-server check), then record the result under *Check results*. After a pass,
-the next implementing task is T7 (listening history and queue on iOS).
+Verifier: re-run the iOS build after the `playSong()` rename (then macOS), run
+`ListeningHistoryTests` (now runs on iOS), walk T7 checklist 1-3 and 5-9 and 11, then record the
+result under *Check results* (10 needs an iPad or a regular-width window; 4's menu items depend on
+T5). After a pass, the next implementing task is T8 (verify the shared caches and the seek-stall
+fix on iOS; analysis first, code only if a gap is found).
