@@ -31,6 +31,10 @@ struct PlaylistDetailView: View {
         let pid = playlist.id
         _downloadedPlaylistMatches = Query(filter: #Predicate<DownloadedPlaylist> { $0.playlistId == pid })
         _dominantColor = State(initialValue: initialDominantColor)
+        #if os(iOS)
+        let pinnedId = "\(PinnedItemType.playlist.rawValue):\(playlistId)"
+        _pinnedMatches = Query(filter: #Predicate<PinnedItem> { $0.id == pinnedId })
+        #endif
     }
 
     init(playlist: DownloadedPlaylist, coverArtId: String? = nil, initialDominantColor: Color = .clear, initialCoverImage: PlatformImage? = nil, zoomSourceId: String? = nil, zoomNamespace: Namespace.ID? = nil) {
@@ -44,6 +48,10 @@ struct PlaylistDetailView: View {
         let pid = playlist.playlistId
         _downloadedPlaylistMatches = Query(filter: #Predicate<DownloadedPlaylist> { $0.playlistId == pid })
         _dominantColor = State(initialValue: initialDominantColor)
+        #if os(iOS)
+        let pinnedId = "\(PinnedItemType.playlist.rawValue):\(playlistId)"
+        _pinnedMatches = Query(filter: #Predicate<PinnedItem> { $0.id == pinnedId })
+        #endif
     }
 
     init(playlistId: String, name: String, coverArtId: String? = nil, initialDominantColor: Color = .clear, initialCoverImage: PlatformImage? = nil, zoomSourceId: String? = nil, zoomNamespace: Namespace.ID? = nil) {
@@ -57,6 +65,10 @@ struct PlaylistDetailView: View {
         let pid = playlistId
         _downloadedPlaylistMatches = Query(filter: #Predicate<DownloadedPlaylist> { $0.playlistId == pid })
         _dominantColor = State(initialValue: initialDominantColor)
+        #if os(iOS)
+        let pinnedId = "\(PinnedItemType.playlist.rawValue):\(playlistId)"
+        _pinnedMatches = Query(filter: #Predicate<PinnedItem> { $0.id == pinnedId })
+        #endif
     }
 
     @Environment(\.appContainer) private var container
@@ -88,10 +100,8 @@ struct PlaylistDetailView: View {
     @State private var songToAddToPlaylist: DisplayableSong?
 
     @State private var coverRefreshID = UUID()
-    #if os(macOS)
     /// The library agent's suggestions panel; made on the first "Suggest New Adds".
     @State private var suggestions: PlaylistSuggestionsModel?
-    #endif
 
     // MARK: In-place edit mode (iOS only — macOS keeps EditPlaylistSheet). The detail view becomes the editor:
     // hero → editable cover carousel, title/description → fields, track list (Gate 2) → reorder + multi-select.
@@ -113,6 +123,15 @@ struct PlaylistDetailView: View {
     /// animation is still running, so without this a second tap — or a tap racing the delete
     /// path below — can ask for a second pop while the first is in flight.
     @State private var isDismissing = false
+    /// The Rename Playlist alert, opened from the page menu.
+    @State private var showRenameAlert = false
+    @State private var renameDraft = ""
+    #if os(iOS)
+    /// Observed rather than asked of PinService, so the toolbar pin flips the moment a pin is
+    /// made or removed anywhere else (the same query the macOS page uses).
+    @Query private var pinnedMatches: [PinnedItem]
+    private var isPinned: Bool { !pinnedMatches.isEmpty }
+    #endif
     #if os(iOS)
     @State private var pendingImage: UIImage?
     @State private var showImageOptions = false
@@ -224,7 +243,6 @@ struct PlaylistDetailView: View {
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
 
-            #if os(macOS)
             if !isEditing, let suggestions, suggestions.isOpen, let vm = viewModel {
                 PlaylistSuggestionsPanel(
                     model: suggestions,
@@ -239,7 +257,6 @@ struct PlaylistDetailView: View {
                 .listRowSeparator(.hidden)
                 .listRowBackground(bodyColor)
             }
-            #endif
 
             let resolved = resolvedSongs(viewModel)
             if isLoadingSkeleton(resolved) {
@@ -384,6 +401,16 @@ struct PlaylistDetailView: View {
         } message: {
             Text("They'll be removed from the playlist when you save.")
         }
+        #if os(iOS)
+        .alert("Rename Playlist", isPresented: $showRenameAlert) {
+            TextField("Name", text: $renameDraft)
+                .textInputAutocapitalization(.words)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") { commitRename() }
+        } message: {
+            Text("Enter a new name for this playlist.")
+        }
+        #endif
         .sheet(isPresented: $showAddMusic) {
             if let vm = viewModel, let c = container, let serverId = c.serverState.activeServer?.id {
                 AddMusicSheet(
@@ -550,6 +577,37 @@ struct PlaylistDetailView: View {
                           || viewModel?.playlistDetail == nil
                           || viewModel?.canReorder == false)
             }
+            #if os(iOS)
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    togglePin()
+                } label: {
+                    navBarIcon(isPinned ? "pin.fill" : "pin")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isPinned ? "Unpin from Home" : "Pin to Home")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button {
+                        beginRename()
+                    } label: {
+                        Label("Rename Playlist…", systemImage: "pencil")
+                    }
+                    if let c = container, c.libraryAgentService.isConfigured, viewModel?.isOffline != true {
+                        Button {
+                            fetchSuggestions()
+                        } label: {
+                            Label("Suggest New Adds", systemImage: "sparkles")
+                        }
+                    }
+                } label: {
+                    navBarIcon("ellipsis")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Playlist Actions")
+            }
+            #endif
         }
     }
 
@@ -894,21 +952,28 @@ struct PlaylistDetailView: View {
 
     // MARK: - Suggestions
 
+    /// Opens the panel (first time) and asks for a batch. Shared by the macOS sparkles button and
+    /// the iOS page menu.
+    private func fetchSuggestions() {
+        guard let c = container else { return }
+        let model = suggestions ?? PlaylistSuggestionsModel(
+            playlistId: playlistId,
+            agent: c.libraryAgentService,
+            libraryService: c.libraryService,
+            playlistService: c.playlistService,
+            toastService: c.toastService
+        )
+        suggestions = model
+        Task { await model.fetch(inPlaylist: Set(viewModel?.playlistOrderedIds ?? [])) }
+    }
+
     #if os(macOS)
     /// "Suggest New Adds": only with a library agent set up, and online, since adding edits the playlist.
     @ViewBuilder
     private func suggestButton(_ vm: PlaylistDetailViewModel?) -> some View {
         if let vm, let c = container, c.libraryAgentService.isConfigured, !vm.isOffline {
             Button {
-                let model = suggestions ?? PlaylistSuggestionsModel(
-                    playlistId: playlistId,
-                    agent: c.libraryAgentService,
-                    libraryService: c.libraryService,
-                    playlistService: c.playlistService,
-                    toastService: c.toastService
-                )
-                suggestions = model
-                Task { await model.fetch(inPlaylist: Set(vm.playlistOrderedIds)) }
+                fetchSuggestions()
             } label: {
                 Image(systemName: "sparkles")
                     .font(.cassetteCellTitle)
@@ -918,6 +983,54 @@ struct PlaylistDetailView: View {
             .disabled(suggestions?.phase == .loading)
             .help("Suggest New Adds: \(c.libraryAgentService.displayName) picks \(PlaylistSuggestionsModel.batchSize) library songs that would fit")
             .accessibilityLabel("Suggest New Adds")
+        }
+    }
+    #endif
+
+    // MARK: - Rename and pin (iOS page menu and toolbar)
+
+    private func beginRename() {
+        renameDraft = viewModel?.name ?? initialName
+        showRenameAlert = true
+    }
+
+    /// The page menu's Rename: the same `PlaylistRenamer` path the in-place editor uses, so the
+    /// list, the pin and the library agent all follow the new name.
+    private func commitRename() {
+        let trimmed = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = (viewModel?.name ?? initialName).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != current, let c = container else { return }
+        Task {
+            do {
+                try await PlaylistRenamer.rename(playlistId: playlistId, to: trimmed, container: c)
+                viewModel?.name = trimmed
+            } catch {
+                Logger.playlist.error("PlaylistDetailView: rename failed: \(error, privacy: .public)")
+                c.toastService.showError(String(localized: "Failed to rename playlist"))
+            }
+        }
+    }
+
+    #if os(iOS)
+    private func togglePin() {
+        guard let c = container else { return }
+        if isPinned {
+            c.pinService.unpin(itemType: .playlist, itemId: playlistId)
+            return
+        }
+        guard let serverId = c.serverState.activeServer?.id else { return }
+        do {
+            try c.pinService.pin(
+                itemType: .playlist,
+                itemId: playlistId,
+                displayName: viewModel.map { $0.name.isEmpty ? initialName : $0.name } ?? initialName,
+                displaySubtitle: "Playlist",
+                coverArtId: viewModel?.coverArtId ?? coverArtId,
+                serverId: serverId
+            )
+            c.toastService.showConfirmation(String(localized: "Pinned to Home"))
+        } catch {
+            c.toastService.showError(error.localizedDescription)
         }
     }
     #endif
@@ -960,6 +1073,31 @@ struct PlaylistDetailView: View {
                 }
             }
             .padding(.horizontal, CassetteSpacing.l)
+
+            // Seed, length, mood and average tempo, when the tags give them. Its own row under the
+            // metadata line, like the macOS page's facts; a fact with no data is left out.
+            #if os(iOS)
+            if let vm, !resolvedSongs(vm).isEmpty {
+                let facts = vm.summary.facts()
+                if !facts.isEmpty {
+                    Grid(alignment: .leadingFirstTextBaseline,
+                         horizontalSpacing: CassetteSpacing.s,
+                         verticalSpacing: CassetteSpacing.xs) {
+                        ForEach(facts) { fact in
+                            GridRow {
+                                Text(fact.label)
+                                    .foregroundStyle(headerSecondaryColor.opacity(0.8))
+                                Text(fact.value)
+                                    .foregroundStyle(headerTextColor)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .font(.cassetteCaption)
+                    .padding(.horizontal, CassetteSpacing.l)
+                }
+            }
+            #endif
 
             Group {
                 HStack(spacing: CassetteSpacing.m) {

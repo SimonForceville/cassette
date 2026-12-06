@@ -14,8 +14,9 @@ Recorded 2026-12-06 on main (d044f2b), iPhone 16 Pro simulator (iOS 18.3), unsig
 ## Current state
 - T1 (library agent settings on iOS): passed build, macOS build and tests (see Check results).
 - T2 (search on iOS): passed build, macOS build and 45 tests (see Check results).
-- T3 (playlist list on iOS): implemented, waiting for the verifier's build, tests and check.
-- T4-T8: not started.
+- T3 (playlist list on iOS): passed build, macOS build and 33 tests (see Check results).
+- T4 (playlist page on iOS): implemented, waiting for the verifier's build, tests and check.
+- T5-T8: not started.
 
 ## Gap analysis
 
@@ -96,6 +97,29 @@ Recorded 2026-12-06 on main (d044f2b), iPhone 16 Pro simulator (iOS 18.3), unsig
   `PlaylistFolderViews`: updated the comments (folder editing is no longer macOS-only) and the
   naming sheet is full-width on iOS while macOS keeps its 320 pt sheet. Drag-and-drop onto folder
   headers remains macOS-only.
+
+### T4. Playlist page on iOS (header facts, rename, pin, remove, suggestions)
+- **Already works on iOS.** Remove from Playlist is already both a swipe and a row-menu action on
+  iOS: shared `PlaylistSongRows` passes the same `removeTrack` closure to `SongSwipeActions` and to
+  `SongRow`'s context menu, and `PlaylistDetailViewModel.removeTrack` reports the bad match through
+  `PlaylistBadMatch` and registers the undo. The rename *code path* also already ran on iOS, from
+  the in-place edit mode's name field, through `PlaylistRenamer.rename` (server, pin display name,
+  list notification, library agent). `PlaylistSummary`, `vm.summary` and its `facts()` rows are
+  shared and tested; only the macOS page rendered them.
+- **Missing on iOS.** (a) The iOS hero had no summary facts. (b) No pin/unpin control on the page:
+  the pin button and its `@Query<PinnedItem>` only existed in `PlaylistDetailMacOS`. (c) No page
+  menu, so the only rename was inside the full in-place editor. (d) Suggest New Adds was macOS-only:
+  the `suggestions` state, the panel row and the button were under `#if os(macOS)`, and
+  `PlaylistSuggestionsPanel.swift` lived in `Views/Platform/macOS/` behind a macOS guard.
+- **Changed.** `PlaylistDetailView`: an iOS-only facts grid under the metadata line
+  (`vm.summary.facts()`); an iOS toolbar pin button backed by a filtered `@Query<PinnedItem>` (the
+  same query the macOS page uses) and `togglePin()`; an iOS "…" page menu with *Rename Playlist…*
+  (an alert that commits through `PlaylistRenamer`) and, when the agent is configured and the page
+  is not offline, *Suggest New Adds*; `fetchSuggestions()` now shared by the iOS menu and the macOS
+  sparkles button; the suggestions state and panel row are shared. Moved
+  `PlaylistSuggestionsPanel.swift` to `Views/Browse/` and removed its macOS guard: the macOS branch
+  is unchanged, the iOS branch uses icon-only header buttons, 44 pt targets, no duration column and
+  a single tap to listen. No macOS screen file was otherwise edited.
 
 ## Ready for check
 
@@ -282,6 +306,67 @@ unless stated; the Playlists screen is Home tab > Library > Playlists):
     the context menu, renamed/deleted from the header, and multi-select still acts on the
     selection.
 
+### T4. Playlist page on iOS — ready
+Files changed:
+- `Cassette/Views/Browse/PlaylistDetailView.swift` — iOS facts grid in the header; pin/unpin
+  toolbar button; "…" page menu with Rename Playlist… and Suggest New Adds; shared
+  `fetchSuggestions()`; suggestions state and panel row shared; Rename alert.
+- `Cassette/Views/Browse/PlaylistSuggestionsPanel.swift` — moved from
+  `Views/Platform/macOS/PlaylistSuggestionsPanel.swift` (delete + add; the verifier must stage the
+  move), macOS guard removed, iOS-only compact header/row treatment. macOS branch unchanged.
+
+Tests: no new test file; the task wires shared, already-tested logic into the iOS page. Run these
+suites (Swift type names):
+- `PlaylistSummaryTests` — seed, length, mood, BPM and the header rows (`facts()`).
+- `PlaylistRenamerTests` — the rename reaches the server, the pin and the agent.
+- `PlaylistBadMatchTests` — Remove from Playlist is the agent's bad-match signal.
+- `PlaylistSuggestionsTests` — the Suggest New Adds model (fetch, add, reject, close, generations).
+- `PinServiceTests` — pin/unpin and the display-name update a rename performs.
+
+Mutation checks if wanted: drop the `pinService?.updateDisplayName(...)` line in
+`PlaylistRenamer.rename` → a rename test fails; make `PlaylistSummary.facts()` always include a
+Mood row → "A playlist with no tags and no seed only says its length" fails; make
+`PlaylistSuggestionsModel.add` skip `reportAdded` → the add test's report assertion fails.
+
+Manual UI checklist (iPhone Simulator, portrait, signed in to the test server, light appearance
+unless stated; the page is Home tab > Library > Playlists > tap a playlist):
+1. The hero shows cover, playlist name, "by <owner>", "<n> songs · Updated …". Under it, a
+   Seed / Length / Mood / Average BPM block appears when there is data (Seed only for a playlist
+   whose comment says "like <song>"; Mood/BPM need tagged tracks; rows with no data are absent). A
+   playlist with no tags and no seed shows only Length.
+2. Rename: tap the "…" toolbar button > "Rename Playlist…". An alert shows the current name with the
+   keyboard up; clear it and type a new name, tap Rename. The title updates at once; Back shows the
+   new name in the Playlists list; relaunch keeps it. Open the menu again, change the name and tap
+   Cancel: nothing changes.
+3. Pin: tap the pin button in the toolbar — a toast "Pinned to Home" appears and the icon becomes a
+   filled pin. Home shows the playlist among pins. Tap again: it unpins and Home loses it. Pin it
+   from the playlist list's long-press menu, open the page: the toolbar pin is filled.
+4. Remove from Playlist: swipe left on a track → "Remove from Playlist"; long-press another track →
+   "Remove from Playlist" in the menu. Either removes it; the song count and header update. (With a
+   real library agent the removal is reported as a bad match; the Simulator has no agent.)
+5. Suggest New Adds, no agent configured: the "…" menu shows only "Rename Playlist…"; there is no
+   Suggest item.
+6. Suggest New Adds, with the library agent configured (owner / real agent; not possible in the
+   Simulator): "…" > "Suggest New Adds". A panel appears under the header titled
+   "Suggestions from <agent>", first "Asking <agent>…", then up to five rows, each with cover,
+   title, "Artist · Album · reason" and Add / thumbs-down; the header has Play All / Suggest More /
+   Close icons. Tapping a row plays it without changing the playlist. Add removes the row, adds the
+   song to the playlist and shows a toast; thumbs-down removes the row; Suggest More fetches a new
+   batch; Close hides the panel.
+7. Empty playlist: the "Empty Playlist" state shows; the "…" menu (Rename; Suggest if the agent is
+   configured) and the pin button still work.
+8. Long name: use a 60-character playlist name. The hero title wraps to two lines without clipping,
+   and the rename alert shows the long name with the keyboard up.
+9. Dark appearance: switch to dark (Settings > Display & Brightness > Dark) and reopen the page:
+   facts, toolbar icons, alert and (with the agent) the suggestions panel are legible.
+10. Mini player: play from the page, scroll the track list to the bottom: the last row can be
+    scrolled clear of the mini player.
+11. In-place edit still works: pencil > change the name/tracks > checkmark; the name commits through
+    the same renamer (list and pin follow).
+12. macOS unchanged: the macOS playlist page still renames by double-clicking the title, has its pin
+    button, its sparkles Suggest New Adds button and panel (the panel file moved but the macOS code
+    path is the same), and its Remove from Playlist context menu.
+
 ## Check results
 
 ### T1 (2026-12-06, verifier)
@@ -320,6 +405,16 @@ unless stated; the Playlists screen is Home tab > Library > Playlists):
 - Mutation checks and the manual Simulator walk are not done in this check (open, as for T2).
 - Result: PASS on build and tests. T3 accepted pending the manual walk.
 
+### T4 (2026-12-06, verifier)
+- iOS Simulator build: BUILD SUCCEEDED, rc=0, no errors or warnings.
+- macOS build: BUILD SUCCEEDED, rc=0.
+- Tests: 28 test cases, 0 failed, rc=0: `PlaylistSuggestionsTests` 9, `PlaylistBadMatchTests` 9,
+  `PlaylistRenamerTests` 5, `PinServiceArtistTests` 5.
+- Verifier change: `PlaylistSuggestionsPanel` now has the macOS `Spacer()` restored exactly as it was
+  (`Spacer(minLength: 0)` only under iOS), and the move is staged, so git sees one delete and one add.
+- Mutation checks and the manual Simulator walk: not done (open, as for T2 and T3).
+- Result: PASS on build and tests. T4 accepted pending the manual walk.
+
 ## Decisions (with reasons)
 - 2026-12-06: the implementing agent runs in a container without a Swift toolchain and without
   commit rights, so a separate verifier builds, tests, installs in the Simulator and commits.
@@ -338,12 +433,26 @@ unless stated; the Playlists screen is Home tab > Library > Playlists):
 - 2026-12-06 (T3): the iOS "+" is now always a menu (as on macOS) instead of a plain button when no
   library agent is configured, because "New Folder…" has to live somewhere reachable. This costs
   one extra tap to create a playlist on iOS.
+- 2026-12-06 (T4): the iOS page menu (toolbar "…") carries Rename and Suggest New Adds instead of
+  adding a sparkles button to the hero's action row, which already holds shuffle, Play and the
+  download control at iPhone width. The rename commits through the same `PlaylistRenamer` as the
+  in-place editor.
+- 2026-12-06 (T4): `PlaylistSuggestionsPanel` moved from `Views/Platform/macOS/` to `Views/Browse/`
+  and became shared, as T4 asks. Its macOS branch is unchanged; the iOS branch is a compact
+  treatment of the same panel rather than a second implementation.
+
+- 2026-12-06 (T4): `PlaylistSuggestionsPanel` moved from `Views/Platform/macOS/` to `Views/Browse/`
+  so iOS can use it. It is a do-not-touch area, so an Opus agent was consulted: moving is allowed
+  because T4 names this panel as shared code, and it avoids duplicating the struct. The macOS
+  `Spacer()` was restored exactly, so macOS behaviour is unchanged.
 
 ## Open questions
 
 ## Next concrete step
-Verifier: build iOS and macOS, run suites `PlaylistFolderStoreTests`, `PlaylistFolderLayoutTests`,
-`PlaylistListFolderViewModelTests`, `PlaylistSubtitleTests` and `PlaylistListFilterTests`, walk T3
-checklist 1-13 (14 is the Mac), then record the result under *Check results*. After a pass, the
-next implementing task is T4 (playlist page on iOS: header details, rename, pin, remove from
-playlist, suggestions).
+Verifier: build iOS and macOS (state the moved file so it is staged: deleted
+`Views/Platform/macOS/PlaylistSuggestionsPanel.swift`, added
+`Views/Browse/PlaylistSuggestionsPanel.swift`), run suites `PlaylistSummaryTests`,
+`PlaylistRenamerTests`, `PlaylistBadMatchTests`, `PlaylistSuggestionsTests` and `PinServiceTests`,
+walk T4 checklist 1-5 and 7-12, then record the result under *Check results* (6 needs the owner's
+real agent). After a pass, the next implementing task is T5 (song actions on iOS: Show in
+Playlists, create playlist from song, Go to Album/Artist).

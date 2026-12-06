@@ -3,7 +3,6 @@
 // Licensed under the Mozilla Public License 2.0.
 // See LICENSE file in the project root for full license information.
 
-#if os(macOS)
 import OSLog
 import SwiftUI
 
@@ -36,6 +35,21 @@ struct PlaylistSuggestionsPanel: View {
         HStack(spacing: 10) {
             Label("Suggestions from \(model.agentName)", systemImage: "sparkles")
                 .font(.system(size: 13, weight: .semibold))
+                #if os(iOS)
+                .lineLimit(1)
+                #endif
+            #if os(iOS)
+            Spacer(minLength: 0)
+            // Icons only: three labelled buttons plus the title do not fit a phone's width. The
+            // 44 pt frames keep each one a full finger target.
+            panelButton("play.fill", label: "Play All") { play(from: 0) }
+                .disabled(model.suggestions.isEmpty)
+            panelButton("arrow.clockwise", label: "Suggest More") {
+                Task { await model.fetch(inPlaylist: inPlaylist) }
+            }
+            .disabled(model.phase == .loading)
+            panelButton("xmark", label: "Close Suggestions") { model.close() }
+            #else
             Spacer()
             if !model.suggestions.isEmpty {
                 Button {
@@ -60,9 +74,22 @@ struct PlaylistSuggestionsPanel: View {
             .buttonStyle(.borderless)
             .help("Close the suggestions")
             .accessibilityLabel("Close Suggestions")
+            #endif
         }
         .controlSize(.small)
     }
+
+    #if os(iOS)
+    private func panelButton(_ systemName: String, label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(Text(label))
+    }
+    #endif
 
     // MARK: - Content
 
@@ -127,6 +154,9 @@ struct PlaylistSuggestionsPanel: View {
             .buttonStyle(.plain)
             .help("Listen")
             .accessibilityLabel("Play \(song.title)")
+            #if os(iOS)
+            .frame(minWidth: 44, minHeight: 44)
+            #endif
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(song.title)
@@ -142,13 +172,20 @@ struct PlaylistSuggestionsPanel: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
+            #if os(macOS)
             .onTapGesture(count: 2) { play(from: index) }
+            #else
+            // A phone has no hover and double-tap is not a convention here: one tap listens.
+            .onTapGesture { play(from: index) }
+            #endif
 
+            #if os(macOS)
             if song.duration > 0 {
                 Text(Duration.seconds(song.duration).formatted(.time(pattern: .minuteSecond)))
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
+            #endif
 
             Button {
                 Task { await model.add(suggestion, playlistName: playlistName) }
@@ -158,6 +195,9 @@ struct PlaylistSuggestionsPanel: View {
             .controlSize(.small)
             .disabled(isAdding)
             .help("Add to \(playlistName)")
+            #if os(iOS)
+            .frame(minHeight: 44)
+            #endif
 
             Button {
                 model.reject(suggestion)
@@ -168,6 +208,9 @@ struct PlaylistSuggestionsPanel: View {
             .disabled(isAdding)
             .help("Not for this playlist: \(model.agentName) won't suggest it here again")
             .accessibilityLabel("Not for This Playlist")
+            #if os(iOS)
+            .frame(width: 44, height: 44)
+            #endif
         }
         .padding(.vertical, 3)
     }
@@ -194,4 +237,3 @@ struct PlaylistSuggestionsPanel: View {
         }
     }
 }
-#endif
