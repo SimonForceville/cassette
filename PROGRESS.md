@@ -12,14 +12,11 @@ Recorded 2026-12-06 on main (d044f2b), iPhone 16 Pro simulator (iOS 18.3), unsig
 - macOS build: not re-run (main is built for macOS routinely).
 
 ## Current state
-- T1 (library agent settings on iOS): passed build, macOS build and tests (see Check results).
-- T2 (search on iOS): passed build, macOS build and 45 tests (see Check results).
-- T3 (playlist list on iOS): passed build, macOS build and 33 tests (see Check results).
-- T4 (playlist page on iOS): passed build, macOS build and 28 tests (see Check results).
-- T5 (song actions on iOS): passed build, macOS build and 28 tests (see Check results).
-- T6 (Home on iOS): passed build, macOS build and 30 tests (see Check results).
-- T7 (listening history on iOS): implemented, waiting for the verifier's build, tests and check.
-- T8: not started.
+- T1-T7: passed (see Check results).
+- T8 (caches and stability): **analysis-only, no code change**. Verified shared and wired on iOS;
+  evidence under Gap analysis.
+- The port's implementation work is complete. Open: the manual Simulator walks for T1-T7 and the
+  owner's real-agent checks.
 
 ## Gap analysis
 
@@ -189,6 +186,48 @@ Recorded 2026-12-06 on main (d044f2b), iPhone 16 Pro simulator (iOS 18.3), unsig
   `@AppStorage("cassette.queueShowsHistory")` Queue/History segmented picker on both the flowing
   (iPhone) and wide (iPad) queue surfaces; History replaces the queue list while the pills and track
   header stay. `ListeningHistoryTests` was unguarded so the iOS suite runs the grouping tests.
+
+### T8. Caches and stability — analysis only, no code change
+Verdict: **shared and wired on iOS** in all three areas. The cache files and the seek-recovery
+logic carry no platform guard, and the iOS screens reach them through shared services and view
+models (`PlayerService` has platform guards for audio session/background behaviour elsewhere, but
+none in the seek/recovery code). Evidence:
+
+- **PageCache (album, artist, playlist pages).**
+  `Cassette/App/AppContainer.swift:90` creates `PageCache(directory: inMemory ? nil :
+  PageCache.defaultDirectory())` and injects that one instance into `ServerService` (line 91, used
+  to clear a removed server's pages), `LibraryService` (line 101) and `PlaylistService` (line 151).
+  `LibraryService` stores/reads album, artist and artistInfo pages
+  (`Services/Implementations/LibraryService.swift:104-129, 610-625`); `PlaylistService` shares the
+  same cache (`Services/Implementations/PlaylistService.swift:19-29, 44-82`).
+  The iOS pages use the shared view models, and each seeds before its first frame:
+  `AlbumDetailViewModel.seedFromCache()` calls `cachedAlbum` (`ViewModels/AlbumDetailViewModel.swift:54-59`),
+  `ArtistDetailViewModel.seedFromCache()` calls `cachedArtist`/`cachedArtistInfo`
+  (`ViewModels/ArtistDetailViewModel.swift:74-82`), `PlaylistDetailViewModel.seedFromCache()` calls
+  `cachedPlaylist` (`ViewModels/PlaylistDetailViewModel.swift:116-121`). `seedFromCache()` is called
+  from each `init`. There is no `#if os(...)` in `Services/Cache/PageCache.swift` or any of those
+  four view models.
+- **SongsLibraryCache.** `AppContainer.swift:73,76` creates it (disk directory unless in-memory);
+  `SongsListView.swift:61-68` passes `container.songsLibraryCache` into `SongsListViewModel` on both
+  platforms; the view model restores, checks freshness, pages and stores through it
+  (`ViewModels/SongsListViewModel.swift:117-145` and its `restore`/`store` calls). The Songs screen
+  is reachable on iPhone via Home > Library > Songs (`HomeView.swift:301`) and as an iPad tab
+  (`MainTabView.swift:130`). `LibrarySearchIndexProvider` (typo search, T2) reads the same cache.
+  No platform guard in `Services/Cache/SongsLibraryCache.swift` or `ViewModels/SongsListViewModel.swift`.
+- **Seek-stall fix.** The fix is `SeekRecovery` (pure state, `Services/Implementations/SeekRecovery.swift`,
+  no platform guard) owned by `PlayerService` (`PlayerService.swift:55`). Its call sites are shared:
+  a user seek (`PlayerService.swift:1252-1277`), the held-seek application when the engine reports
+  playing (line 2364), the stall watchdog (lines 1290-1330), engine-error recovery through
+  `recoverFromSeekFailure()` and the displayed position while a seek is held (lines 1880-1893).
+  `AppContainer.swift:141` creates that `PlayerService` for both platforms; the iOS player drives
+  it. There are platform guards elsewhere in `PlayerService` (audio session, background behaviour),
+  but none inside the seek/recovery code.
+- **Tests are shared too.** `SeekRecoveryTests`, `PageCacheTests`, `PageCacheViewModelTests`,
+  `PageCacheServiceTests` and `SongsLibraryCacheTests` contain no `#if os(...)`, so the iOS test
+  target runs them; `PageCacheViewModelTests` covers album, artist and playlist revalidation and
+  offline behaviour, and `SeekRecoveryTests` covers the seek paths.
+
+No gap found, so no production code was changed for T8.
 
 ## Ready for check
 
@@ -744,8 +783,10 @@ unless stated):
   the tab view or a small router; should that be a later task, or is the iPhone behaviour enough?
 
 ## Next concrete step
-Verifier: re-run the iOS build after the `playSong()` rename (then macOS), run
-`ListeningHistoryTests` (now runs on iOS), walk T7 checklist 1-3 and 5-9 and 11, then record the
-result under *Check results* (10 needs an iPad or a regular-width window; 4's menu items depend on
-T5). After a pass, the next implementing task is T8 (verify the shared caches and the seek-stall
-fix on iOS; analysis first, code only if a gap is found).
+T8 is analysis-only, so there is nothing new to build for it. The verifier's remaining work is the
+whole-port close-out from the brief's section 8: run the full iOS test suite (it now includes the
+cache and seek suites plus the unguarded `ListeningHistoryTests`), confirm both builds are
+warning-free, and record it; the manual Simulator walks for T1-T7 and the owner's real-agent checks
+(T1, T2, T4, T5) still stand. If a later check contradicts the T8 evidence above, the file to look
+at first is `Cassette/App/AppContainer.swift` (cache wiring) or `PlayerService.swift` (seek
+recovery).
