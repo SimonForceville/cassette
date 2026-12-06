@@ -6,9 +6,8 @@
 import SwiftUI
 
 // The pieces of playlist folders that draw something: the section header, the "Move to Folder"
-// menu items, the naming sheet and the drop target. Nothing here is macOS-only apart from the
-// drop target, so the iOS Playlists screen can adopt them without rework; today only macOS
-// offers a way to create and fill folders.
+// menu items, the naming sheet and the drop target. Only the drop target is macOS-only (there is
+// no playlist drag on iOS); everything else serves both platforms' Playlists screen.
 
 // MARK: - Actions
 
@@ -67,7 +66,7 @@ struct PlaylistFolderHeader: View {
     let count: Int
     let isCollapsed: Bool
     let onToggle: () -> Void
-    /// Nil where folders cannot be edited (iOS): the context menu then has nothing to offer.
+    /// Nil where the screen offers no folder editing: the context menu then has nothing to offer.
     let onRename: (() -> Void)?
     let onDelete: (() -> Void)?
     /// Playlists dropped on the header (macOS drag and drop).
@@ -163,7 +162,11 @@ struct PlaylistFolderNameSheet: View {
             }
         }
         .padding(CassetteSpacing.xl)
+        #if os(macOS)
         .frame(width: Self.sheetWidth)
+        #else
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #endif
         .onAppear { isFocused = true }
     }
 

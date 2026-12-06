@@ -20,8 +20,8 @@ struct PlaylistGridCell: View {
     @Environment(\.appContainer) private var container
     #if os(macOS)
     @Environment(\.playlistSelection) private var playlistSelection
-    @Environment(\.playlistFolderActions) private var folderActions
     #endif
+    @Environment(\.playlistFolderActions) private var folderActions
     @Environment(ArtworkImageCache.self) private var artworkImageCache
     @State private var coverImage: PlatformImage?
     @State private var showDeleteConfirm = false
@@ -103,15 +103,11 @@ struct PlaylistGridCell: View {
         #endif
     }
 
-    /// The folder items of this playlist's own menu (macOS only: no screen sets the actions elsewhere).
+    /// The folder items of this playlist's own menu; nil until the screen provides the actions.
     private var folderMenuItems: (() -> AnyView)? {
-        #if os(macOS)
         guard let folderActions else { return nil }
         let id = playlist.id
         return { AnyView(PlaylistFolderMenuItems(ids: [id], actions: folderActions)) }
-        #else
-        return nil
-        #endif
     }
 
     private func singlePlaylistMenu(_ content: some View) -> some View {

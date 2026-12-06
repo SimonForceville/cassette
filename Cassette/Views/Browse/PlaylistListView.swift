@@ -20,11 +20,11 @@ struct PlaylistListView: View {
     @State private var selectionAnchor: String?
     @State private var pendingDelete: Set<String>?
     @FocusState private var isCollectionFocused: Bool
-    /// The folder-naming sheet: a new folder (with the playlists to move into it) or a rename.
-    @State private var folderNameRequest: FolderNameRequest?
     /// Which playlists have a local copy, for the multi-delete "and downloads" choice.
     @Query private var downloadedPlaylists: [DownloadedPlaylist]
     #endif
+    /// The folder-naming sheet: a new folder (with the playlists to move into it) or a rename.
+    @State private var folderNameRequest: FolderNameRequest?
     /// List vs grid, mirroring the albums screen: adaptive defaults, its own saved choice.
     #if os(macOS)
     @AppStorage("cassette.playlistListGrid") private var gridLayout = true
@@ -80,7 +80,6 @@ struct PlaylistListView: View {
                 }
             }
         }
-        #if os(macOS)
         .sheet(item: $folderNameRequest) { request in
             switch request {
             case .create(let ids):
@@ -93,7 +92,6 @@ struct PlaylistListView: View {
                 }
             }
         }
-        #endif
         .task(id: container?.serverState.isOnline) {
             guard let svc = container?.libraryService else { return }
             if viewModel == nil { viewModel = PlaylistListViewModel(libraryService: svc) }
@@ -121,13 +119,12 @@ struct PlaylistListView: View {
         }
     }
 
-    /// "+": a new empty playlist. With a library agent set up it opens a menu that also offers a
-    /// playlist the agent builds from a description. On macOS it is always a menu, because it also
-    /// creates folders.
+    /// "+": a new empty playlist. With a library agent set up the menu also offers a playlist the
+    /// agent builds from a description. Always a menu on both platforms, because it also creates
+    /// folders.
     @ViewBuilder
     private var createButton: some View {
         let isOnline = container?.serverState.isOnline == true
-        #if os(macOS)
         Menu {
             Button {
                 showCreateSheet = true
@@ -154,36 +151,6 @@ struct PlaylistListView: View {
         .menuIndicator(.hidden)
         .disabled(!isOnline)
         .accessibilityLabel("New Playlist")
-        #else
-        if let agent = container?.libraryAgentService, agent.isConfigured {
-            Menu {
-                Button {
-                    showCreateSheet = true
-                } label: {
-                    Label("New Playlist…", systemImage: "plus")
-                }
-                Button {
-                    showDescribeSheet = true
-                } label: {
-                    Label("Playlist from a Description…", systemImage: "wand.and.stars")
-                }
-            } label: {
-                Image(systemName: "plus")
-                    .foregroundStyle(Color.cassetteAccent)
-            }
-            .menuIndicator(.hidden)
-            .disabled(!isOnline)
-            .accessibilityLabel("New Playlist")
-        } else {
-            Button {
-                showCreateSheet = true
-            } label: {
-                Image(systemName: "plus")
-                    .foregroundStyle(Color.cassetteAccent)
-            }
-            .disabled(!isOnline)
-        }
-        #endif
     }
 
     @ViewBuilder
@@ -251,8 +218,8 @@ struct PlaylistListView: View {
             }
             #if os(macOS)
             .modifier(selectionChrome(vm))
-            .environment(\.playlistFolderActions, folderActions(vm))
             #endif
+            .environment(\.playlistFolderActions, folderActions(vm))
         }
     }
 
@@ -379,8 +346,8 @@ struct PlaylistListView: View {
         .miniPlayerBottomMargin()
         #else
         .modifier(selectionChrome(vm))
-        .environment(\.playlistFolderActions, folderActions(vm))
         #endif
+        .environment(\.playlistFolderActions, folderActions(vm))
     }
 
     @ViewBuilder
@@ -419,21 +386,14 @@ struct PlaylistListView: View {
         )
     }
 
-    /// Folder editing is macOS-only for now; elsewhere these are nil and the header offers nothing.
+    /// Folder editing is available on both platforms: the header's context menu opens the naming
+    /// sheet, and deleting a folder never touches the playlists.
     private func renameAction(for folder: PlaylistFolder) -> (() -> Void)? {
-        #if os(macOS)
         return { folderNameRequest = .rename(id: folder.id, currentName: folder.name) }
-        #else
-        return nil
-        #endif
     }
 
     private func deleteAction(for folder: PlaylistFolder, store: PlaylistFolderStore?) -> (() -> Void)? {
-        #if os(macOS)
         return { withAnimation { store?.delete(folder.id) } }
-        #else
-        return nil
-        #endif
     }
 
     /// Playlists dropped on a folder's header move into it; on the "Playlists" header (nil) they
@@ -564,8 +524,9 @@ struct PlaylistListView: View {
             container.toastService.showError(String(localized: "Couldn't delete \(failed) of \(ids.count) playlists. Please try again."))
         }
     }
+    #endif
 
-    // MARK: - Folders (macOS)
+    // MARK: - Folder actions
 
     /// What the cells' context menus can do with folders; nil until a server is known.
     private func folderActions(_ vm: PlaylistListViewModel) -> PlaylistFolderActions? {
@@ -589,7 +550,6 @@ struct PlaylistListView: View {
     private func renameFolder(_ id: UUID, to name: String) {
         viewModel?.folderStore?.rename(id, to: name)
     }
-    #endif
 
     // MARK: - Filter plumbing
 
@@ -618,7 +578,6 @@ struct PlaylistListView: View {
     }
 }
 
-#if os(macOS)
 /// What the folder-naming sheet is for.
 private enum FolderNameRequest: Identifiable {
     /// A new folder; the playlists are moved into it once it exists (none from the "+" menu).
@@ -632,7 +591,6 @@ private enum FolderNameRequest: Identifiable {
         }
     }
 }
-#endif
 
 // MARK: - Online playlist row
 
@@ -644,8 +602,8 @@ private struct OnlinePlaylistRow: View {
     @Environment(\.appContainer) private var container
     #if os(macOS)
     @Environment(\.playlistSelection) private var playlistSelection
-    @Environment(\.playlistFolderActions) private var folderActions
     #endif
+    @Environment(\.playlistFolderActions) private var folderActions
     @Environment(ArtworkImageCache.self) private var artworkImageCache
     @State private var coverImage: PlatformImage?
     @State private var showDeleteConfirm = false
@@ -725,15 +683,11 @@ private struct OnlinePlaylistRow: View {
         #endif
     }
 
-    /// The folder items of this playlist's own menu (macOS only: no screen sets the actions elsewhere).
+    /// The folder items of this playlist's own menu; nil until the screen provides the actions.
     private var folderMenuItems: (() -> AnyView)? {
-        #if os(macOS)
         guard let folderActions else { return nil }
         let id = playlist.id
         return { AnyView(PlaylistFolderMenuItems(ids: [id], actions: folderActions)) }
-        #else
-        return nil
-        #endif
     }
 
     private func singlePlaylistMenu(_ content: some View) -> some View {
