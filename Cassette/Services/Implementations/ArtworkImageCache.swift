@@ -20,22 +20,53 @@ import AppKit
 /// Tier determines both the pixel dimension passed to CGImageSourceCreateThumbnailAtIndex
 /// and the disk/RAM cache key suffix (`id@thumb`, `id@hero`).
 nonisolated enum ArtworkTier: String, Sendable, CaseIterable {
-    /// 240 px — list rows, queue rows, mini player, small avatars.
+    // Declared smallest first: `cachedImage(for:)` walks them backwards for the best one in RAM.
+
+    /// Song rows, queue rows, the player bar: 44pt and smaller. Decoded from the `thumb` file.
+    case row
+    /// 240 px — larger rows, mini player, small avatars.
     case thumb
+    /// Artist circles and other cards up to 160pt on a Mac. Decoded from the `grid` file.
+    case card
     /// 600 px — album and playlist grid cells.
     case grid
     /// 1200 px — detail view heroes, full-player cover, lock screen artwork.
     case hero
 
+    /// The tiers that exist as files on disk and as sizes requested from the server. `row` and
+    /// `card` are decode sizes only: they read the file of `fileTier`, so they add no download
+    /// and no file, only a smaller image in RAM.
+    static let fileTiers: [ArtworkTier] = [.thumb, .grid, .hero]
+
     /// `thumb` used to cover grid cells too, and that was the bug: a 180pt cell on a @3x screen
     /// needs 540 px, and 240 was both decoded AND requested from the server, so the blur came
     /// down the wire. A 44pt row needs 132 px, so giving both the same tier meant either blurry
     /// grids or 25× the memory every list row deserves.
+    ///
+    /// Every decoded cover costs its pixels twice (the bitmap, and the copy Core Animation keeps
+    /// to draw it), so the decode size is the memory lever: a 44pt row on a @2x Mac needs 88 px,
+    /// and decoding it at 240 held 7× the pixels it shows.
     var decodePixels: Int {
         switch self {
+        #if os(macOS)
+        case .row: return 96      // 44pt at @2x
+        #else
+        case .row: return 144     // 44pt at @3x
+        #endif
         case .thumb: return 240
+        case .card: return 320    // 160pt at @2x
         case .grid: return 600
         case .hero: return 1200
+        }
+    }
+
+    /// The tier whose file holds this tier's pixels: what is read from disk, requested from the
+    /// server and saved. Itself for the file tiers.
+    var fileTier: ArtworkTier {
+        switch self {
+        case .row: return .thumb
+        case .card: return .grid
+        case .thumb, .grid, .hero: return self
         }
     }
 
@@ -55,6 +86,12 @@ nonisolated enum ArtworkTier: String, Sendable, CaseIterable {
         Self.allCases
             .filter { $0.decodePixels > decodePixels }
             .sorted { $0.decodePixels < $1.decodePixels }
+    }
+
+    /// File tiers larger than this tier's own file, cheapest first: the files that can stand in
+    /// when ours is missing.
+    var largerFileTiers: [ArtworkTier] {
+        Self.fileTiers.filter { $0.decodePixels > fileTier.decodePixels }
     }
 }
 
@@ -142,10 +179,15 @@ final class ArtworkImageCache {
     /// Bounded in bytes, not in entries. A count cannot bound anything here: a hero weighs 25×
     /// a thumb, so the old limit of 110 entries allowed anything between 24 MB (all thumb) and
     /// 604 MB (all hero) — and this process also runs an audio engine, which iOS is far less
-    /// forgiving about. A Mac shows far more covers at once (a wide album grid is 30+ cells),
-    /// and scrolling back must not decode them all again, so it gets a larger budget.
+    /// forgiving about.
+    ///
+    /// Small on purpose. A cover on screen is held by its view anyway (a scrolled grid keeps
+    /// ~130 MB of images alive in the cells it retains, whatever this limit is), and each one
+    /// costs twice: the bitmap here and the copy Core Animation keeps to draw it. Measured on a
+    /// Mac: a 320 MB limit took an album scroll to ~800 MB, while 32, 64 and 120 MB all ended
+    /// near ~410 MB. What falls out is re-read from the disk file in ~3 ms.
     #if os(macOS)
-    nonisolated static let costLimit = 320 * 1024 * 1024
+    nonisolated static let costLimit = 64 * 1024 * 1024
     #else
     nonisolated static let costLimit = 120 * 1024 * 1024
     #endif
@@ -244,8 +286,8 @@ final class ArtworkImageCache {
         // The untagged `id` file goes LAST: pre-tier builds and offline downloads wrote full-res
         // JPEGs under that name, and decoding one takes ~1100ms, starving the audio decode thread.
         // Any tiered file is smaller and decodes in a fraction of that, so probe them all first.
-        let diskIds = [cacheKey(id: id, tier: tier)]
-            + ArtworkTier.allCases.reversed().filter { $0 != tier }.map { cacheKey(id: id, tier: $0) }
+        let diskIds = [cacheKey(id: id, tier: tier.fileTier)]
+            + ArtworkTier.fileTiers.reversed().filter { $0 != tier.fileTier }.map { cacheKey(id: id, tier: $0) }
             + [id]
         for diskId in diskIds {
             guard !Task.isCancelled else { return nil }
@@ -356,7 +398,7 @@ final class ArtworkImageCache {
     private func prefetchDownload(_ id: String, tier: ArtworkTier, generation: Int) async -> PrefetchOutcome {
         // Re-checked after the wait: a cell may have loaded this cover in the meantime.
         guard generation == prefetchGeneration, await !hasLocalCopy(of: id, atLeast: tier) else { return .skipped }
-        guard let url = await libraryService.coverArtURL(id: id, size: tier.decodePixels) else { return .unreachable }
+        guard let url = await libraryService.coverArtURL(id: id, size: tier.fileTier.decodePixels) else { return .unreachable }
         let response: URLResponse
         let data: Data
         do {
@@ -377,7 +419,7 @@ final class ArtworkImageCache {
         }
         // A full clear while this was downloading: the cover would land in the emptied cache.
         guard generation == prefetchGeneration else { return .skipped }
-        await downloadService.persistCover(data, forId: cacheKey(id: id, tier: tier))
+        await downloadService.persistCover(data, forId: cacheKey(id: id, tier: tier.fileTier))
         revalidationStore.record(id: id, lastModified: http.value(forHTTPHeaderField: "Last-Modified"))
         return .fetched
     }
@@ -389,7 +431,8 @@ final class ArtworkImageCache {
         if tiers.contains(where: { cache[cacheKey(id: id, tier: $0)] != nil || inFlight[cacheKey(id: id, tier: $0)] != nil }) {
             return true
         }
-        for candidate in tiers where await downloadService.localCoverArtURL(forId: cacheKey(id: id, tier: candidate)) != nil {
+        for candidate in [tier.fileTier] + tier.largerFileTiers
+        where await downloadService.localCoverArtURL(forId: cacheKey(id: id, tier: candidate)) != nil {
             return true
         }
         return false
@@ -505,7 +548,7 @@ final class ArtworkImageCache {
         //    thread and causing audible crackling. If the tiered file doesn't exist,
         //    skip directly to the network fetch (step 3). Note the untagged name is also
         //    what offline downloads use, so nothing here may delete it.
-        if let image = await decodeDiskFile(of: coverArtId, savedAs: tier, for: tier) {
+        if let image = await decodeDiskFile(of: coverArtId, savedAs: tier.fileTier, for: tier) {
             store(image: image, forKey: key)
             Logger.artworkCache.debug("ArtworkImageCache: disk hit \(coverArtId, privacy: .public) tier=\(tier.rawValue, privacy: .public) (\(self.cache.count, privacy: .public) covers, \(self.totalCost / 1_048_576, privacy: .public) MB)")
             revalidateIfDue(coverArtId: coverArtId, tier: tier)
@@ -523,7 +566,7 @@ final class ArtworkImageCache {
         // A larger file on disk decodes straight to our size: ImageIO reads only the detail it
         // needs, so a grid file serves a row thumb in a few ms. Covers that grid cells once saved
         // as hero, and the grid files prefetch writes, serve every smaller surface this way.
-        for larger in tier.largerTiers {
+        for larger in tier.largerFileTiers {
             if let image = await decodeDiskFile(of: coverArtId, savedAs: larger, for: tier) {
                 store(image: image, forKey: key)
                 Logger.artworkCache.debug("[DISK] id=\(coverArtId, privacy: .public) tier=\(tier.rawValue, privacy: .public) from=\(larger.rawValue, privacy: .public) file")
@@ -570,7 +613,7 @@ final class ArtworkImageCache {
 
     private func serverFetch(coverArtId: String, key: String, tier: ArtworkTier) async -> PlatformImage? {
         let maxDim = tier.decodePixels
-        guard let serverURL = await libraryService.coverArtURL(id: coverArtId, size: maxDim) else { return nil }
+        guard let serverURL = await libraryService.coverArtURL(id: coverArtId, size: tier.fileTier.decodePixels) else { return nil }
         let t0 = Date()
         guard let (data, response) = try? await session.data(from: serverURL) else {
             Logger.artworkCache.warning("[NET-COVER] failed id=\(coverArtId, privacy: .public) duration=\(Int(Date().timeIntervalSince(t0) * 1000))ms")
@@ -587,7 +630,7 @@ final class ArtworkImageCache {
         Logger.artworkCache.debug("[NET-COVER] done id=\(coverArtId, privacy: .public) tier=\(tier.rawValue, privacy: .public) duration=\(Int(Date().timeIntervalSince(t0) * 1000))ms bytes=\(data.count, privacy: .public)")
         store(image: image, forKey: key)
         // Persist using the tier-suffixed filename so each tier has its own disk file.
-        await downloadService.persistCover(data, forId: "\(coverArtId)@\(tier.rawValue)")
+        await downloadService.persistCover(data, forId: cacheKey(id: coverArtId, tier: tier.fileTier))
         // A fresh fetch already carries the current Last-Modified — record it as the baseline so we
         // don't waste a HEAD re-checking a cover we just downloaded.
         if let http = response as? HTTPURLResponse {
@@ -611,7 +654,7 @@ final class ArtworkImageCache {
 
     private func revalidate(coverArtId: String, tier: ArtworkTier) async {
         defer { revalidating.remove(coverArtId) }
-        guard let url = await libraryService.coverArtURL(id: coverArtId, size: tier.decodePixels) else { return }
+        guard let url = await libraryService.coverArtURL(id: coverArtId, size: tier.fileTier.decodePixels) else { return }
 
         // HEAD reads the Last-Modified without transferring the image — Navidrome returns it on a
         // header-only response, so an unchanged cover costs a single round-trip and no bytes.

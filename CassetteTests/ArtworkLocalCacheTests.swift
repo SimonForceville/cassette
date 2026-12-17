@@ -6,6 +6,12 @@
 import Testing
 import Foundation
 import SwiftData
+import ImageIO
+#if canImport(AppKit)
+import AppKit
+#else
+import UIKit
+#endif
 @testable import Cassette
 
 /// Serves a PNG for every cover path except the ones told to fail, and counts requests per path.
@@ -109,6 +115,61 @@ struct ArtworkLocalCacheTests {
         await fixture.downloads.persistCover(imageData, forId: "album@thumb")
 
         #expect(await fixture.cache.load(coverArtId: "album", tier: .grid) == nil)
+    }
+
+    // MARK: - Decode-only tiers
+
+    /// A square PNG of `pixels` × `pixels`, to see what size a tier actually decodes.
+    private func squarePNG(_ pixels: Int) throws -> Data {
+        let context = try #require(CGContext(
+            data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(red: 0.2, green: 0.4, blue: 0.6, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: pixels, height: pixels))
+        let image = try #require(context.makeImage())
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    private func pixelWidth(_ image: PlatformImage) -> Int {
+        #if canImport(UIKit)
+        return image.cgImage?.width ?? 0
+        #else
+        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width ?? 0
+        #endif
+    }
+
+    @Test("a row decodes a grid file at row size, not at the file's size")
+    func rowDecodesSmall() async throws {
+        let fixture = try makeFixture()
+        defer { removeFixture(fixture) }
+        await fixture.downloads.persistCover(try squarePNG(600), forId: "album@grid")
+
+        let row = try #require(await fixture.cache.load(coverArtId: "album", tier: .row))
+        #expect(pixelWidth(row) == ArtworkTier.row.decodePixels)
+        let card = try #require(await fixture.cache.load(coverArtId: "album", tier: .card))
+        #expect(pixelWidth(card) == ArtworkTier.card.decodePixels)
+    }
+
+    @Test("a row fetched from the server is saved as the thumb file, not a file of its own")
+    func rowSavesTheThumbFile() async throws {
+        CoverStubProtocol.reset()
+        let fixture = try makeFixture(network: true)
+        defer { removeFixture(fixture) }
+
+        #expect(await fixture.cache.load(coverArtId: "song", tier: .row) != nil)
+        #expect(CoverStubProtocol.requestCount("/cover/song") == 1)
+        #expect(await fixture.downloads.localCoverArtURL(forId: "song@thumb") != nil)
+        #expect(await fixture.downloads.localCoverArtURL(forId: "song@row") == nil)
+
+        // A thumb then comes from that file, with no second request.
+        #expect(await fixture.cache.load(coverArtId: "song", tier: .thumb) != nil)
+        #expect(CoverStubProtocol.requestCount("/cover/song") == 1)
     }
 
     // MARK: - Prefetch

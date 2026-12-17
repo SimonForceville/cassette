@@ -23,8 +23,8 @@ import SwiftUI
 ///
 /// - Parameters:
 ///   - size: Requested pixel size, used for the AsyncImage fallback URL only.
-///           Tier is auto-detected: `< 160` → `.thumb` (240 px), `< 480` → `.grid` (600 px),
-///           otherwise `.hero` (1200 px).
+///           Tier is auto-detected by `tier(forSize:)`: rows decode small,
+///           grid cells at 600 px, anything larger at 1200 px.
 ///   - tier: Optional explicit tier override. Pass `.hero` for detail-view hero images
 ///           whose pixel size is below 480 (e.g. macOS DetailHeroView at 280 px).
 struct CoverArtView: View {
@@ -52,6 +52,28 @@ struct CoverArtView: View {
             initialImage: initialImage,
             loadingEnabled: loadingEnabled
         )
+    }
+}
+
+extension CoverArtView {
+    /// Callers pass `size` as roughly twice the point size they display at — a convention from
+    /// when screens were @2x. It is left alone deliberately: raising it to the real @3x scale
+    /// would push every grid cell past the hero threshold and decode 1200 px for a 180pt tile.
+    /// The tiers absorb the difference instead.
+    ///
+    /// Each tier decodes no more than the view shows: every decoded pixel is held twice (bitmap
+    /// and Core Animation copy). `row` and `card` are smaller decodes of the `thumb` and `grid`
+    /// files. `card` is macOS-only: on a @3x screen a 160pt circle needs the full grid image.
+    static func tier(forSize size: Int) -> ArtworkTier {
+        switch size {
+        case ..<100: return .row     // rows and the player bar: up to 50pt
+        case ..<160: return .thumb   // larger rows and avatars: up to 80pt
+        #if os(macOS)
+        case ...320: return .card    // artist circles and cards: up to 160pt at @2x
+        #endif
+        case ..<480: return .grid    // grid cells: 90–180pt, up to 540 px at @3x
+        default: return .hero
+        }
     }
 }
 
@@ -92,17 +114,8 @@ private struct CoverArtViewContent: View {
         _displayedId = State(initialValue: initialImage == nil ? nil : id)
     }
 
-    /// Callers pass `size` as roughly twice the point size they display at — a convention from
-    /// when screens were @2x. It is left alone deliberately: raising it to the real @3x scale
-    /// would push every grid cell past the hero threshold and decode 1200 px for a 180pt tile.
-    /// The tiers absorb the difference instead.
     private var resolvedTier: ArtworkTier {
-        if let tier { return tier }
-        switch size ?? 0 {
-        case ..<160: return .thumb   // rows and avatars: 44–64pt, 192 px at @3x
-        case ..<480: return .grid    // grid cells: 90–180pt, up to 540 px at @3x
-        default: return .hero
-        }
+        tier ?? CoverArtView.tier(forSize: size ?? 0)
     }
 
     /// What to draw now. A cover already in RAM is drawn in the view's very first frame, rather

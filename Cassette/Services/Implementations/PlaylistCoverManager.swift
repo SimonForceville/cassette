@@ -57,7 +57,7 @@ struct PlaylistCoverManager {
         // invalidate wipe what we just wrote. Then persist under every tier key, because load() reads only
         // `{id}@{tier}` (never the untagged `{id}`, which is swept on launch).
         await artworkImageCache.invalidate(for: playlistId)
-        for tier in ArtworkTier.allCases {
+        for tier in ArtworkTier.fileTiers {
             await downloadService.persistCover(data, forId: "\(playlistId)@\(tier.rawValue)")
         }
         // The SINGLE cross-surface refresh signal — a UserDefaults-backed global counter every CoverArtView

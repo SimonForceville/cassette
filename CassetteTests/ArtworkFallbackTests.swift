@@ -60,7 +60,7 @@ struct ArtworkFallbackTests {
 
         await manager.applyImageCover(imageData, playlistId: "playlist")
 
-        for tier in ArtworkTier.allCases {
+        for tier in ArtworkTier.fileTiers {
             let url = try #require(await fixture.downloads.localCoverArtURL(forId: "playlist@\(tier.rawValue)"))
             #expect(try Data(contentsOf: url) == imageData)
         }
