@@ -92,6 +92,29 @@ struct LibraryAgentClientTests {
         #expect(!job.state.isFinished)
     }
 
+    @Test func albumCompletionDecodesTheReleaseAndDropsBadRows() async throws {
+        let stub = AgentStub()
+        stub.reply(200, """
+        {"candidate":{"id":"c9","kind":"album","title":"Example Album","artist":"Example Artist","availability":"new","trackCount":3},
+         "tracks":[
+           {"position":1,"title":"One","artist":"Example Artist","durationMs":201000,"availability":"in_library"},
+           {"position":2,"title":"Two","availability":"queued"},
+           {"title":"no position"},
+           {"position":3,"title":"Three","availability":"teleported"}
+         ],"message":null}
+        """)
+        let found = try await stub.client.albumCompletion(albumId: "al 1", config: config)
+        #expect(stub.requests.first?.url?.path() == "/api/v1/albums/al%201/completion")
+        #expect(found.candidate?.id == "c9" && found.message == nil)
+        #expect(found.tracks.map(\.position) == [1, 2, 3])
+        #expect(found.tracks.map(\.availability) == [.inLibrary, .queued, .new])
+        #expect(found.tracks[0].durationMs == 201000 && found.tracks[1].artist == nil)
+
+        stub.reply(200, #"{"candidate":null,"tracks":[],"message":"No release holds these songs."}"#)
+        let none = try await stub.client.albumCompletion(albumId: "al-2", config: config)
+        #expect(none.candidate == nil && none.tracks.isEmpty && none.message == "No release holds these songs.")
+    }
+
     @Test func idsInPathsAreEncoded() {
         let url = LibraryAgentClient.url(base: URL(string: "http://192.0.2.10:8080/agent")!, path: ["playlists", "a b/c", "keep"])
         #expect(url.absoluteString == "http://192.0.2.10:8080/agent/api/v1/playlists/a%20b%2Fc/keep")

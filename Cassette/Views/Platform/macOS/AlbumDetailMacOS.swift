@@ -38,6 +38,8 @@ struct AlbumDetailMacOS: View {
     @State private var songToAddToPlaylist: DisplayableSong?
     /// Selected rows, as positions in `vm.songs`.
     @State private var selectedRows: Set<Int> = []
+    /// "Complete Album" (library agent); made on the first click of its toolbar button.
+    @State private var completion: AlbumCompletionModel?
 
     var body: some View {
         Group {
@@ -74,6 +76,16 @@ struct AlbumDetailMacOS: View {
                 }
             )
             .frame(maxWidth: .infinity)
+
+            if let completion, completion.isOpen {
+                AlbumCompletionPanel(model: completion) {
+                    // The added songs: on this page when they joined this album, and in the list.
+                    Task {
+                        await vm.load()
+                        await completion.open()
+                    }
+                }
+            }
 
             List(selection: $selectedRows) {
                 if vm.isLoading && songs.isEmpty {
@@ -149,6 +161,39 @@ struct AlbumDetailMacOS: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    /// "Complete Album": only with a library agent set up, and online. Opens the panel that shows
+    /// which tracks of the full release are missing; a second click closes it.
+    private var canCompleteAlbum: Bool {
+        guard let c = container else { return false }
+        return c.libraryAgentService.isConfigured && c.serverState.isOnline && vm?.isOffline != true
+    }
+
+    @ViewBuilder
+    private var completeAlbumButton: some View {
+        if let c = container {
+            Button {
+                let model = completion ?? AlbumCompletionModel(
+                    albumId: albumId,
+                    agent: c.libraryAgentService,
+                    tracker: c.acquisitionTracker
+                )
+                completion = model
+                if model.isOpen {
+                    model.close()
+                } else {
+                    Task { await model.open() }
+                }
+            } label: {
+                Image(systemName: "rectangle.stack.badge.plus")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .cassetteGlassButton(size: 28)
+            }
+            .buttonStyle(.borderless)
+            .help("Complete Album: see the tracks you're missing and have \(c.libraryAgentService.displayName) fetch them")
+        }
+    }
+
     @ToolbarContentBuilder
     private var albumToolbar: some ToolbarContent {
         if showBackButton {
@@ -162,6 +207,13 @@ struct AlbumDetailMacOS: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Back")
+            }
+            .cassetteSharedBackgroundVisibility(.hidden)
+        }
+
+        if canCompleteAlbum {
+            ToolbarItem(placement: .primaryAction) {
+                completeAlbumButton
             }
             .cassetteSharedBackgroundVisibility(.hidden)
         }

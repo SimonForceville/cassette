@@ -194,6 +194,61 @@ nonisolated struct LibraryAgentSuggestions: Decodable, Sendable {
     }
 }
 
+/// One track of a release the agent looked up, and whether the library has it.
+nonisolated struct LibraryAgentReleaseTrack: Decodable, Sendable, Hashable, Identifiable {
+    /// 1-based, in release order.
+    let position: Int
+    let title: String
+    let artist: String?
+    let durationMs: Int?
+    let availability: LibraryAgentCandidate.Availability
+
+    var id: Int { position }
+
+    private enum CodingKeys: String, CodingKey { case position, title, artist, durationMs, availability }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        position = try c.decode(Int.self, forKey: .position)
+        title = try c.decode(String.self, forKey: .title)
+        artist = try c.decodeIfPresent(String.self, forKey: .artist)
+        durationMs = try c.decodeIfPresent(Int.self, forKey: .durationMs)
+        availability = (try? c.decodeIfPresent(LibraryAgentCandidate.Availability.self, forKey: .availability)) ?? .new
+    }
+
+    init(position: Int, title: String, artist: String? = nil, durationMs: Int? = nil, availability: LibraryAgentCandidate.Availability) {
+        self.position = position
+        self.title = title
+        self.artist = artist
+        self.durationMs = durationMs
+        self.availability = availability
+    }
+}
+
+/// The full release of an album the library holds part of. `candidate` is what to add to fetch the
+/// missing tracks; nil when the agent found no release, and `message` says why.
+nonisolated struct LibraryAgentAlbumCompletion: Decodable, Sendable, Equatable {
+    let candidate: LibraryAgentCandidate?
+    let tracks: [LibraryAgentReleaseTrack]
+    let message: String?
+
+    private enum CodingKeys: String, CodingKey { case candidate, tracks, message }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        candidate = try c.decodeIfPresent(LibraryAgentCandidate.self, forKey: .candidate)
+        // A malformed row (a newer agent) is dropped rather than failing the whole answer.
+        tracks = (try c.decodeIfPresent([Lossy<LibraryAgentReleaseTrack>].self, forKey: .tracks) ?? []).compactMap(\.value)
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+    }
+
+    init(candidate: LibraryAgentCandidate?, tracks: [LibraryAgentReleaseTrack], message: String? = nil) {
+        self.candidate = candidate
+        self.tracks = tracks
+        self.message = message
+    }
+}
+
 /// Decodes one element of an array, or nothing when that element doesn't decode.
 private nonisolated struct Lossy<T: Decodable & Sendable>: Decodable, Sendable {
     let value: T?

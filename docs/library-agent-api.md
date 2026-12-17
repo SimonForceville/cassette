@@ -30,6 +30,7 @@ something already in the library, and `503` while the music server is unreachabl
 | `POST /feedback/bad-match` | `{ "playlistId", "songId" }` | `204` |
 | `POST /playlists/<playlistId>/suggestions` | `{ "limit", "exclude" }` | `{ "suggestions": [Suggestion], "message"? }` |
 | `POST /feedback/added` | `{ "playlistId", "songId" }` | `204` |
+| `GET /albums/<albumId>/completion` | | `{ "candidate": Candidate?, "tracks": [ReleaseTrack], "message"? }` |
 
 **Candidate**: `id` (opaque, valid for an hour), `kind` (`track` or `album`), `title`,
 `artist`, `source`, `availability` (`new`, `queued` or `in_library`); tracks may add `album`,
@@ -79,3 +80,15 @@ playlist. **Not for this playlist**: Cassette posts `/feedback/bad-match`, as fo
 and the agent stops suggesting that song, in any release, there. Songs the user does neither
 with are only excluded for as long as the panel stays open. `/feedback/added` may be sent twice
 for the same song; it answers `404` for a song it doesn't know.
+
+**Complete an album** ("Complete Album" in an album page's toolbar): the user often has one or a
+few songs of an album. `albumId` is the music server's album id. The agent looks up the album's
+full release, choosing the one that holds the songs the library has of it, and answers within a
+few seconds. `candidate` is an album Candidate as `/candidates` gives it: Cassette shows the
+release and its tracks, and only when the user clicks "Download N Missing Songs" does it post the
+candidate's id to `/acquisitions`. The agent then fetches the missing tracks only; the job's
+`landed` / `total` count the whole release, with the tracks the library had as landed. A
+**ReleaseTrack** is `position` (1-based, release order), `title`, `artist`?, `durationMs`? and
+`availability` (`in_library`, `queued` or `new`, which means missing). With no release found,
+`candidate` is `null` and `message` says why; Cassette shows it as is. `404` for an album the agent
+doesn't know, or an agent without this endpoint.
