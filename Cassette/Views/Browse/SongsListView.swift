@@ -64,7 +64,8 @@ struct SongsListView: View {
                     downloadService: container.downloadService,
                     toastService: container.toastService,
                     serverState: container.serverState,
-                    cache: container.songsLibraryCache
+                    cache: container.songsLibraryCache,
+                    artworkCache: container.artworkImageCache
                 )
             }
             #if os(macOS)
@@ -172,6 +173,7 @@ struct SongsListView: View {
                             columnValues: vm.displayColumns,
                             visibleColumns: visibleColumns,
                             serverId: serverId,
+                            albumCoverIds: vm.albumCoverIds,
                             downloadingIds: vm.downloadingIds,
                             onTap: { play(songs, at: $0) },
                             onRate: { index, rating in Task { await vm.setRating(rating, at: index) } },
@@ -185,6 +187,7 @@ struct SongsListView: View {
                     SongsListRows(
                         songs: songs,
                         serverId: serverId,
+                        albumCoverIds: vm.albumCoverIds,
                         downloadingIds: vm.downloadingIds,
                         onTap: { play(songs, at: $0) },
                         onDownload: { id in Task { await vm.downloadSong(id: id) } },
@@ -378,6 +381,8 @@ private struct SongsListRows: View {
     var visibleColumns: [SongColumn] = []
     var onRate: (Int, Int) -> Void = { _, _ in }
     #endif
+    /// Album id → the album's cover id; rows of an album show its cover rather than their own.
+    let albumCoverIds: [String: String]
     let downloadingIds: Set<String>
     let onTap: (Int) -> Void
     let onDownload: (String) -> Void
@@ -396,13 +401,14 @@ private struct SongsListRows: View {
         columnValues: [SongColumnValues],
         visibleColumns: [SongColumn],
         serverId: UUID,
+        albumCoverIds: [String: String],
         downloadingIds: Set<String>,
         onTap: @escaping (Int) -> Void,
         onRate: @escaping (Int, Int) -> Void,
         onDownload: @escaping (String) -> Void,
         onRemoveDownload: @escaping (String) -> Void
     ) {
-        self.init(songs: songs, serverId: serverId, downloadingIds: downloadingIds, onTap: onTap, onDownload: onDownload, onRemoveDownload: onRemoveDownload)
+        self.init(songs: songs, serverId: serverId, albumCoverIds: albumCoverIds, downloadingIds: downloadingIds, onTap: onTap, onDownload: onDownload, onRemoveDownload: onRemoveDownload)
         self.columnValues = columnValues
         self.visibleColumns = visibleColumns
         self.onRate = onRate
@@ -412,12 +418,14 @@ private struct SongsListRows: View {
     init(
         songs: [DisplayableSong],
         serverId: UUID,
+        albumCoverIds: [String: String],
         downloadingIds: Set<String>,
         onTap: @escaping (Int) -> Void,
         onDownload: @escaping (String) -> Void,
         onRemoveDownload: @escaping (String) -> Void
     ) {
         self.songs = songs
+        self.albumCoverIds = albumCoverIds
         self.downloadingIds = downloadingIds
         self.onTap = onTap
         self.onDownload = onDownload
@@ -462,6 +470,7 @@ private struct SongsListRows: View {
                 values: columnValues.indices.contains(index) ? columnValues[index] : .empty,
                 onRate: { onRate(index, $0) }
             ),
+            coverArtOverride: song.albumId.flatMap { albumCoverIds[$0] },
             onDownload: (liveDownloaded || isDownloading) ? nil : { onDownload(song.id) },
             onRemoveDownload: liveDownloaded ? { onRemoveDownload(song.id) } : nil,
             isDownloading: isDownloading
@@ -474,7 +483,8 @@ private struct SongsListRows: View {
             isFavorite: isFavorite,
             onDownload: (liveDownloaded || isDownloading) ? nil : { onDownload(song.id) },
             onRemoveDownload: liveDownloaded ? { onRemoveDownload(song.id) } : nil,
-            isDownloading: isDownloading
+            isDownloading: isDownloading,
+            coverArtOverride: song.albumId.flatMap { albumCoverIds[$0] }
         )
         #endif
     }

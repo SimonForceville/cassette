@@ -5,21 +5,17 @@
 
 import SwiftUI
 
-// MARK: - WARNING — do NOT read from ArtworkImageCache in CoverArtView.body
+// MARK: - Reading ArtworkImageCache in body
 //
-// ArtworkImageCache is @Observable. Any property access in a view's body creates
-// an observation dependency on the WHOLE cache dictionary — not just the one key
-// being read. When any cover arrives (i.e., cache[key] = image), every CoverArtView
-// whose body observed the dictionary is invalidated and re-evaluated.
+// ArtworkImageCache used to have observed storage, so a body that read it depended on
+// the WHOLE cache dictionary: every cover that arrived re-evaluated every view that had
+// read it (13 search-history rows × 13 covers = 169 body calls, ~20 parent re-renders).
 //
-// With N history rows × M covers loading = N×M body re-evaluations. At 13 rows ×
-// 13 covers = 169 redundant body calls on search open, cascading into parent list
-// re-renders. Measured as ~20 consecutive SearchHistoryListView.body re-renders.
-//
-// The fix: never read artworkCache in CoverArtView.body. CoverArtViewContent owns
-// @State private var cachedImage and a .task that loads exactly one id. Only THAT
-// view's body re-renders when its own @State changes — cache mutations for other ids
-// are invisible to it.
+// Its storage is now @ObservationIgnored, so CoverArtViewContent can look up a cover
+// already in RAM during body and draw it in the first frame. It still never relies on
+// the cache to re-render it: it owns @State cachedImage and a .task that loads exactly
+// one id, and only that view re-renders when its own state changes. Keep cache storage
+// unobserved — making it observable again brings the cascade back.
 
 /// Async cover art loader. Resolves via ArtworkImageCache (RAM → disk → network).
 /// Falls back to the URL/AsyncImage path only if ArtworkImageCache fails entirely.
@@ -109,13 +105,23 @@ private struct CoverArtViewContent: View {
         }
     }
 
+    /// What to draw now. A cover already in RAM is drawn in the view's very first frame, rather
+    /// than after the `.task` below has run: in a scrolled grid or list that is the difference
+    /// between cells arriving drawn and cells flashing empty for a frame each. Reading the cache
+    /// here is safe — its storage is not observed (see `ArtworkImageCache`) — and it is a
+    /// dictionary lookup, no decode and no fetch.
+    private var imageToDraw: PlatformImage? {
+        if displayedId == id, let cachedImage { return cachedImage }
+        return artworkCache.cachedImage(for: id, tier: resolvedTier) ?? cachedImage
+    }
+
     var body: some View {
         ZStack {
-            if let cached = cachedImage {
-                Image(platformImage: cached)
+            if let image = imageToDraw {
+                Image(platformImage: image)
                     .resizable()
                     .scaledToFill()
-            } else {
+            } else if let url {
                 // AsyncImage safety fallback — reached only when artworkCache.load() fails.
                 AsyncImage(url: url) { phase in
                     switch phase {
@@ -126,17 +132,13 @@ private struct CoverArtViewContent: View {
                     case .failure:
                         placeholder
                     case .empty:
-                        GeometryReader { geo in
-                            SkeletonBlock(
-                                width: geo.size.width,
-                                height: geo.size.height,
-                                cornerRadius: cornerRadius
-                            )
-                        }
+                        loadingFill
                     @unknown default:
                         EmptyView()
                     }
                 }
+            } else {
+                loadingFill
             }
         }
         // Keyed on (loadingEnabled, id) so deferring/undeferring re-runs the load: a deferred row shows its
@@ -152,10 +154,9 @@ private struct CoverArtViewContent: View {
             // shown. The previous image stays visible while we resolve (no flash) — it is only
             // swapped atomically on success, or cleared at the end if nothing resolves.
 
-            // 1. RAM hit for the requested tier. Sync read in .task (not body) — reads in task
-            //    closures are not tracked by @Observable, so this creates no observation on the
-            //    global cache dictionary.
-            if let ram = artworkCache.cachedImage(for: id, tier: t) {
+            // 1. RAM hit for the requested tier. `cached` (not `cachedImage`) so the hit counts as
+            //    a use and the cover on screen is the last one evicted.
+            if let ram = artworkCache.cached(for: id, tier: t) {
                 apply(ram, for: id)
                 return
             }
@@ -209,6 +210,15 @@ private struct CoverArtViewContent: View {
         cachedImage = image
         displayedId = resolvedId
         url = nil
+    }
+
+    /// Shown while a cover loads. Deliberately still: this used to be a pulsing skeleton inside a
+    /// GeometryReader inside an AsyncImage, and every cell waiting on the network kept its own
+    /// `repeatForever` animation running — a screen of loading covers redrew on every frame,
+    /// which is exactly when the user is scrolling. Same fill as the skeleton's resting state.
+    private var loadingFill: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.05))
     }
 
     private var placeholder: some View {

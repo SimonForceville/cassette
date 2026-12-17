@@ -28,7 +28,7 @@ struct ArtistsListMacOS: View {
         }
         .task(id: container?.serverState.isOnline) {
             guard let svc = container?.libraryService else { return }
-            if vm == nil { vm = ArtistListViewModel(libraryService: svc) }
+            if vm == nil { vm = ArtistListViewModel(libraryService: svc, artworkCache: container?.artworkImageCache) }
             guard container?.serverState.isOnline == true else { return }
             await vm?.load()
         }

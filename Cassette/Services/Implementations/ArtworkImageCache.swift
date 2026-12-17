@@ -63,24 +63,44 @@ nonisolated enum ArtworkTier: String, Sendable, CaseIterable {
 /// Limits concurrent server cover fetches so they cannot saturate the TCP connection pool
 /// shared with the active audio stream. Uses a continuation-based semaphore so callers
 /// are suspended (not blocked) while waiting for a slot.
-private actor CoverFetchGate {
+///
+/// Two lanes. Covers a view is waiting for are served newest first: a fast scroll queues a
+/// request for every cell it passes, and first-come order made the cells now on screen wait
+/// behind all of the ones already scrolled past. Background prefetch only gets a slot when no
+/// on-screen request is waiting, so it never delays what the user is looking at.
+actor CoverFetchGate {
+    enum Lane { case onScreen, prefetch }
+
     private let limit: Int
     private var available: Int
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var onScreenWaiters: [CheckedContinuation<Void, Never>] = []
+    private var prefetchWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(limit: Int) { self.limit = limit; available = limit }
 
-    func acquire() async {
-        if available > 0 { available -= 1; return }
-        Logger.artworkCache.debug("[NET-COVER] gate: queued (limit=\(self.limit) busy, waiters=\(self.waiters.count + 1))")
-        await withCheckedContinuation { waiters.append($0) }
+    /// Requests waiting for a slot, both lanes.
+    var waiting: Int { onScreenWaiters.count + prefetchWaiters.count }
+
+    func acquire(_ lane: Lane = .onScreen) async {
+        if available > 0, lane == .onScreen || onScreenWaiters.isEmpty {
+            available -= 1
+            return
+        }
+        Logger.artworkCache.debug("[NET-COVER] gate: queued (limit=\(self.limit) busy, waiting=\(self.onScreenWaiters.count + self.prefetchWaiters.count + 1))")
+        await withCheckedContinuation { continuation in
+            switch lane {
+            case .onScreen: onScreenWaiters.append(continuation)
+            case .prefetch: prefetchWaiters.append(continuation)
+            }
+        }
     }
 
     func release() {
-        if let waiter = waiters.first {
-            waiters.removeFirst()
-            waiter.resume()
-            // available unchanged — slot transferred directly to the waiter
+        // The slot is handed straight to the next waiter, so `available` stays unchanged.
+        if let newest = onScreenWaiters.popLast() {
+            newest.resume()
+        } else if !prefetchWaiters.isEmpty {
+            prefetchWaiters.removeFirst().resume()
         } else {
             available += 1
         }
@@ -106,25 +126,42 @@ private actor CoverFetchGate {
 /// name and decoding one takes ~1100ms, starving the audio decode thread. The same name is
 /// also used for the covers saved alongside offline downloads, which must be left alone —
 /// `localImage` reads those only as an offline fallback for `CoverArtView`.
+///
+/// Nothing here is observed. The type stays `@Observable` only so views can take it from the
+/// environment; every stored property is `@ObservationIgnored`, so a view may read the cache in
+/// `body` (to draw a cover already in RAM in its first frame) without re-rendering every time
+/// some other cover arrives.
 @MainActor
 @Observable
 final class ArtworkImageCache {
-    private var cache: [String: PlatformImage] = [:]
-    private var accessOrder: [String] = []
-    private var costs: [String: Int] = [:]
-    private var totalCost = 0
+    @ObservationIgnored private var cache: [String: PlatformImage] = [:]
+    @ObservationIgnored private var accessOrder: [String] = []
+    @ObservationIgnored private var costs: [String: Int] = [:]
+    @ObservationIgnored private var totalCost = 0
 
     /// Bounded in bytes, not in entries. A count cannot bound anything here: a hero weighs 25×
     /// a thumb, so the old limit of 110 entries allowed anything between 24 MB (all thumb) and
     /// 604 MB (all hero) — and this process also runs an audio engine, which iOS is far less
-    /// forgiving about.
-    private let costLimit = 120 * 1024 * 1024
+    /// forgiving about. A Mac shows far more covers at once (a wide album grid is 30+ cells),
+    /// and scrolling back must not decode them all again, so it gets a larger budget.
+    #if os(macOS)
+    nonisolated static let costLimit = 320 * 1024 * 1024
+    #else
+    nonisolated static let costLimit = 120 * 1024 * 1024
+    #endif
+    private let costLimit = ArtworkImageCache.costLimit
+
+    /// Concurrent server fetches. Covers are small (tens of KB) and the time goes to the server
+    /// resizing them, so a few in parallel is what keeps a scrolled grid from filling one by one.
+    nonisolated static let maxConcurrentFetches = 6
+    /// Prefetch downloads at most this many at once, leaving the rest for covers on screen.
+    nonisolated static let maxConcurrentPrefetches = 2
 
     private let downloadService: any DownloadServiceProtocol
     private let libraryService: any LibraryServiceProtocol
     private let session: URLSession
     // Caps in-flight server cover fetches to prevent saturating the TCP connection pool.
-    private let fetchGate = CoverFetchGate(limit: 4)
+    private let fetchGate: CoverFetchGate
 
     /// Work already running per cache key, so concurrent callers for the same cover share one
     /// disk read and one server fetch instead of each doing the whole job.
@@ -134,30 +171,46 @@ final class ArtworkImageCache {
     /// the same cover downloaded twice and burning two of the four `fetchGate` slots. The lookup
     /// and the insert below both run on the main actor with no `await` between them, so the
     /// second caller always sees the first one's task.
-    private var inFlight: [String: Task<PlatformImage?, Never>] = [:]
+    @ObservationIgnored private var inFlight: [String: Task<PlatformImage?, Never>] = [:]
+
+    // MARK: - Prefetch
+    /// Cover ids waiting to be downloaded to disk, oldest request first, with the tier each wants.
+    @ObservationIgnored private var prefetchQueue: [(id: String, tier: ArtworkTier)] = []
+    @ObservationIgnored private var prefetchQueued: Set<String> = []
+    /// Running prefetch workers, by id; each removes itself when it runs out of work.
+    @ObservationIgnored private var prefetchWorkers: [UUID: Task<Void, Never>] = [:]
+    /// Bumped by a full clear, so downloads already under way don't write into the emptied cache.
+    @ObservationIgnored private var prefetchGeneration = 0
 
     // MARK: - Revalidation
     /// Per-cover `Last-Modified` + last-checked, so a cached cover is re-verified on a slow cadence.
     private let revalidationStore: CoverRevalidationStore
     /// Cover ids whose revalidation is in flight, so the tiers of one id don't each HEAD it.
-    private var revalidating: Set<String> = []
+    @ObservationIgnored private var revalidating: Set<String> = []
     /// Ids whose revalidation failed this run (offline / error). Skipped until relaunch so an
     /// offline session doesn't fire a HEAD per cover on every scroll.
-    private var revalidationDeferred: Set<String> = []
+    @ObservationIgnored private var revalidationDeferred: Set<String> = []
 
     init(
         downloadService: any DownloadServiceProtocol,
         libraryService: any LibraryServiceProtocol,
-        revalidationStore: CoverRevalidationStore = CoverRevalidationStore()
+        revalidationStore: CoverRevalidationStore = CoverRevalidationStore(),
+        session: URLSession? = nil,
+        fetchGate: CoverFetchGate = CoverFetchGate(limit: ArtworkImageCache.maxConcurrentFetches)
     ) {
         self.downloadService = downloadService
         self.libraryService = libraryService
         self.revalidationStore = revalidationStore
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 30
-        config.httpMaximumConnectionsPerHost = 2
-        self.session = URLSession(configuration: config)
+        self.fetchGate = fetchGate
+        if let session {
+            self.session = session
+        } else {
+            let config = URLSessionConfiguration.default
+            config.timeoutIntervalForRequest = 30
+            config.timeoutIntervalForResource = 30
+            config.httpMaximumConnectionsPerHost = Self.maxConcurrentFetches
+            self.session = URLSession(configuration: config)
+        }
     }
 
     // MARK: - Public API
@@ -235,6 +288,132 @@ final class ArtworkImageCache {
         // Only the creator clears the entry; waiters never touch the registry.
         inFlight.removeValue(forKey: key)
         return image
+    }
+
+    // MARK: - Prefetch
+
+    /// Downloads covers to disk in the background, so scrolling a screen later finds every one of
+    /// them locally instead of waiting on the server for each cell it reaches.
+    ///
+    /// Low priority by construction: at most `maxConcurrentPrefetches` downloads at once, each one
+    /// only when no on-screen cover is waiting for a slot, and nothing is decoded or kept in RAM —
+    /// the bytes go straight to the tier file `load` reads. Ids that already have a file at this
+    /// tier or a larger one are skipped, so calling this again for the same list costs one file
+    /// check per cover. Requests add to the queue; an id already queued is not queued twice.
+    func prefetch(_ ids: [String], tier: ArtworkTier) {
+        for id in ids where !id.isEmpty && !prefetchQueued.contains(id) {
+            prefetchQueued.insert(id)
+            prefetchQueue.append((id, tier))
+        }
+        while prefetchWorkers.count < Self.maxConcurrentPrefetches, !prefetchQueue.isEmpty {
+            let workerId = UUID()
+            let generation = prefetchGeneration
+            prefetchWorkers[workerId] = Task(priority: .utility) { [weak self] in
+                await self?.runPrefetchWorker(id: workerId, generation: generation)
+            }
+        }
+    }
+
+    /// Returns once every queued prefetch has been downloaded or given up on.
+    func waitForPrefetch() async {
+        while let worker = prefetchWorkers.values.first {
+            await worker.value
+        }
+    }
+
+    private func runPrefetchWorker(id workerId: UUID, generation: Int) async {
+        defer { prefetchWorkers.removeValue(forKey: workerId) }
+        var fetched = 0
+        while generation == prefetchGeneration, !prefetchQueue.isEmpty {
+            let next = prefetchQueue.removeFirst()
+            prefetchQueued.remove(next.id)
+            switch await prefetchOne(next.id, tier: next.tier, generation: generation) {
+            case .fetched: fetched += 1
+            case .skipped, .failed: break
+            case .unreachable:
+                // Offline or the server went away: the rest of the queue would fail the same way.
+                // Whatever is still missing is queued again the next time a screen asks.
+                prefetchQueue.removeAll()
+                prefetchQueued.removeAll()
+            }
+        }
+        if fetched > 0 {
+            Logger.artworkCache.info("[PREFETCH] saved \(fetched, privacy: .public) cover(s) to disk")
+        }
+    }
+
+    private enum PrefetchOutcome { case fetched, skipped, failed, unreachable }
+
+    private func prefetchOne(_ id: String, tier: ArtworkTier, generation: Int) async -> PrefetchOutcome {
+        guard await !hasLocalCopy(of: id, atLeast: tier) else { return .skipped }
+
+        await fetchGate.acquire(.prefetch)
+        let outcome = await prefetchDownload(id, tier: tier, generation: generation)
+        await fetchGate.release()
+        return outcome
+    }
+
+    private func prefetchDownload(_ id: String, tier: ArtworkTier, generation: Int) async -> PrefetchOutcome {
+        // Re-checked after the wait: a cell may have loaded this cover in the meantime.
+        guard generation == prefetchGeneration, await !hasLocalCopy(of: id, atLeast: tier) else { return .skipped }
+        guard let url = await libraryService.coverArtURL(id: id, size: tier.decodePixels) else { return .unreachable }
+        let response: URLResponse
+        let data: Data
+        do {
+            (data, response) = try await session.data(from: url)
+        } catch let error as URLError where Self.meansServerUnreachable(error) {
+            return .unreachable
+        } catch {
+            // One slow or failing cover (an artist image the server has to look up elsewhere
+            // can time out) says nothing about the rest.
+            return .failed
+        }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              Self.isImage(data) else {
+            return .failed
+        }
+        // A full clear while this was downloading: the cover would land in the emptied cache.
+        guard generation == prefetchGeneration else { return .skipped }
+        await downloadService.persistCover(data, forId: cacheKey(id: id, tier: tier))
+        revalidationStore.record(id: id, lastModified: http.value(forHTTPHeaderField: "Last-Modified"))
+        return .fetched
+    }
+
+    /// Whether `id` can already be shown at `tier` without the network: in RAM, being loaded by
+    /// a cell, or saved on disk at this tier or a larger one.
+    private func hasLocalCopy(of id: String, atLeast tier: ArtworkTier) async -> Bool {
+        let tiers = [tier] + tier.largerTiers
+        if tiers.contains(where: { cache[cacheKey(id: id, tier: $0)] != nil || inFlight[cacheKey(id: id, tier: $0)] != nil }) {
+            return true
+        }
+        for candidate in tiers where await downloadService.localCoverArtURL(forId: cacheKey(id: id, tier: candidate)) != nil {
+            return true
+        }
+        return false
+    }
+
+    /// Whether `data` is an image ImageIO can read. A Subsonic error can come back as a 200 with
+    /// an XML or JSON body, and saving that would shadow the real cover until the cache is cleared.
+    nonisolated static func isImage(_ data: Data) -> Bool {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return false }
+        return CGImageSourceGetCount(source) > 0 && CGImageSourceGetType(source) != nil
+    }
+
+    nonisolated static func meansServerUnreachable(_ error: URLError) -> Bool {
+        switch error.code {
+        case .notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed,
+             .internationalRoamingOff, .dataNotAllowed:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Drops every queued prefetch and stops the downloads under way from saving anything.
+    private func cancelPrefetch() {
+        prefetchGeneration += 1
+        prefetchQueue.removeAll()
+        prefetchQueued.removeAll()
     }
 
     /// Picks how to satisfy a key that is not in RAM and not already being fetched.
@@ -323,36 +502,31 @@ final class ArtworkImageCache {
         //    thread and causing audible crackling. If the tiered file doesn't exist,
         //    skip directly to the network fetch (step 3). Note the untagged name is also
         //    what offline downloads use, so nothing here may delete it.
-        let tieredDiskId = "\(coverArtId)@\(tier.rawValue)"
-        if let localURL = await downloadService.localCoverArtURL(forId: tieredDiskId) {
-            let image = await Task.detached(priority: .userInitiated) {
-                let diskStart = CFAbsoluteTimeGetCurrent()
-                guard let data = try? Data(contentsOf: localURL) else { return nil as PlatformImage? }
-                let diskMs = Int((CFAbsoluteTimeGetCurrent() - diskStart) * 1000)
-                let decodeStart = CFAbsoluteTimeGetCurrent()
-                let image = ArtworkImageCache.thumbnailImage(from: data, maxDimension: maxDim)
-                let decodeMs = Int((CFAbsoluteTimeGetCurrent() - decodeStart) * 1000)
-                if diskMs + decodeMs > 50 {
-                    Logger.artworkCache.warning("[DISK-SLOW] id=\(coverArtId, privacy: .public) tier=\(tier.rawValue, privacy: .public) disk=\(diskMs)ms decode=\(decodeMs)ms (background thread)")
-                } else {
-                    Logger.artworkCache.debug("[DISK] id=\(coverArtId, privacy: .public) tier=\(tier.rawValue, privacy: .public) disk=\(diskMs)ms decode=\(decodeMs)ms")
-                }
-                return image
-            }.value
-            if let image {
-                store(image: image, forKey: key)
-                Logger.artworkCache.debug("ArtworkImageCache: disk hit \(coverArtId, privacy: .public) tier=\(tier.rawValue, privacy: .public) (\(self.cache.count, privacy: .public) covers, \(self.totalCost / 1_048_576, privacy: .public) MB)")
-                revalidateIfDue(coverArtId: coverArtId, tier: tier)
-                return image
-            }
+        if let image = await decodeDiskFile(of: coverArtId, savedAs: tier, for: tier) {
+            store(image: image, forKey: key)
+            Logger.artworkCache.debug("ArtworkImageCache: disk hit \(coverArtId, privacy: .public) tier=\(tier.rawValue, privacy: .public) (\(self.cache.count, privacy: .public) covers, \(self.totalCost / 1_048_576, privacy: .public) MB)")
+            revalidateIfDue(coverArtId: coverArtId, tier: tier)
+            return image
         }
 
         // 2b. Our own file is missing, so the alternative is now a server round trip — and that
         //     is the point where a larger tier becomes worth reusing. One may have landed in RAM
-        //     while we were hitting the disk, or still be on its way; either beats a download.
+        //     while we were hitting the disk, be saved on disk, or still be on its way; any of
+        //     them beats a download.
         if let (big, larger) = largerTierInRAM(coverArtId: coverArtId, than: tier),
            let small = await reuse(big, from: larger, for: key, coverArtId: coverArtId, tier: tier) {
             return small
+        }
+        // A larger file on disk decodes straight to our size: ImageIO reads only the detail it
+        // needs, so a grid file serves a row thumb in a few ms. Covers that grid cells once saved
+        // as hero, and the grid files prefetch writes, serve every smaller surface this way.
+        for larger in tier.largerTiers {
+            if let image = await decodeDiskFile(of: coverArtId, savedAs: larger, for: tier) {
+                store(image: image, forKey: key)
+                Logger.artworkCache.debug("[DISK] id=\(coverArtId, privacy: .public) tier=\(tier.rawValue, privacy: .public) from=\(larger.rawValue, privacy: .public) file")
+                revalidateIfDue(coverArtId: coverArtId, tier: tier)
+                return image
+            }
         }
         if let (running, larger) = largerTierInFlight(coverArtId: coverArtId, than: tier),
            let big = await running.value,
@@ -366,6 +540,29 @@ final class ArtworkImageCache {
         let result = await serverFetch(coverArtId: coverArtId, key: key, tier: tier)
         await fetchGate.release()
         return result
+    }
+
+    /// Reads the file saved for `coverArtId` at `savedTier` and decodes it at `tier`'s size, off
+    /// the main actor. Nil when there is no such file or it does not decode.
+    private func decodeDiskFile(of coverArtId: String, savedAs savedTier: ArtworkTier, for tier: ArtworkTier) async -> PlatformImage? {
+        guard let localURL = await downloadService.localCoverArtURL(forId: cacheKey(id: coverArtId, tier: savedTier)) else {
+            return nil
+        }
+        let maxDim = tier.decodePixels
+        return await Task.detached(priority: .userInitiated) {
+            let diskStart = CFAbsoluteTimeGetCurrent()
+            guard let data = try? Data(contentsOf: localURL) else { return nil as PlatformImage? }
+            let diskMs = Int((CFAbsoluteTimeGetCurrent() - diskStart) * 1000)
+            let decodeStart = CFAbsoluteTimeGetCurrent()
+            let image = ArtworkImageCache.thumbnailImage(from: data, maxDimension: maxDim)
+            let decodeMs = Int((CFAbsoluteTimeGetCurrent() - decodeStart) * 1000)
+            if diskMs + decodeMs > 50 {
+                Logger.artworkCache.warning("[DISK-SLOW] id=\(coverArtId, privacy: .public) tier=\(tier.rawValue, privacy: .public) file=\(savedTier.rawValue, privacy: .public) disk=\(diskMs)ms decode=\(decodeMs)ms (background thread)")
+            } else {
+                Logger.artworkCache.debug("[DISK] id=\(coverArtId, privacy: .public) tier=\(tier.rawValue, privacy: .public) file=\(savedTier.rawValue, privacy: .public) disk=\(diskMs)ms decode=\(decodeMs)ms")
+            }
+            return image
+        }.value
     }
 
     private func serverFetch(coverArtId: String, key: String, tier: ArtworkTier) async -> PlatformImage? {
@@ -482,6 +679,7 @@ final class ArtworkImageCache {
     /// disk files removed.
     @discardableResult
     func clearAllCovers() async -> Int {
+        cancelPrefetch()
         clearCache()
         clearRevalidationMetadata()
         let removed = await downloadService.clearStreamingCovers()

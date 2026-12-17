@@ -16,7 +16,15 @@ import SwiftSonic
 final class CoverTestLibraryService: LibraryServiceProtocol {
     struct Unused: Error {}
 
-    func coverArtURL(id: String, size: Int?) async -> URL? { nil }
+    /// When set, covers resolve to `<base>/<id>` — for tests that stub the network with a
+    /// `URLProtocol`. Nil (the default) keeps every fetch unreachable, as described above.
+    private let coverBaseURL: URL?
+
+    init(coverBaseURL: URL? = nil) {
+        self.coverBaseURL = coverBaseURL
+    }
+
+    func coverArtURL(id: String, size: Int?) async -> URL? { coverBaseURL?.appendingPathComponent(id) }
     func streamURL(songId: String) async -> URL? { nil }
     func findArtist(byName name: String) async -> ArtistID3? { nil }
     func scrobble(songId: String, submission: Bool) async {}
