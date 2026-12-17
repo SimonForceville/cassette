@@ -18,7 +18,24 @@ Implemented, unit-tested (full suite green, new suites `ArtworkLocalCacheTests` 
   shadows, the extra columns or the artist link removed (env-gated experiment, reverted), and a
   `sample` of the app during the scroll showed the main thread ~98% idle: the VM's virtual GPU
   is the limit there, so the VM cannot show what the Songs list costs on real hardware.
-Waiting on the user to try the build on real hardware.
+Album list paging fixed (`allAlbums` pages past 500).
+
+Memory research done, no memory fix implemented yet — waiting on the user's choice.
+Footprint (`footprint -p Cassette`) in the VM after a fixed browse script, main → branch:
+Albums scrolled 541 → 804 MB, Songs 630 → 994 MB, Home after 30 s 485 → 924 MB. Findings:
+- Every decoded cover costs twice: `CG raster data` and `CoreAnimation` grow in lockstep (the
+  GPU copy CA keeps per image). Decoding into CA's native BGRA format did not change that.
+- The cache cap is not the floor: at caps 32, 64 and 120 MB, raster stayed ~130 MB after an album
+  scroll (the cells LazyVGrid keeps alive hold their images; clearing view state on `onDisappear`
+  changed nothing). Cap 320 (this branch) → raster 320 MB, total ~800 MB.
+- Disk re-decode is cheap: grid 1 ms read + 2.4 ms decode on average (VM), thumbs under 1 ms.
+- Songs screen: `heap` shows SwiftUI materialising a view value, closures, environment boxes and
+  `ForEachState` for all 10,599 rows (~150–200 MB), versus ~35 MB of actual song data.
+
+## Options put to the user
+- Songs: (A1) native NSTableView with cell reuse; (A2) SwiftUI `Table`; (A3) slim the List rows.
+- Images: (B1) cap back to ≤120 MB (64 suggested); (B2) decode at the size actually drawn
+  (rows 240→~96 px, artist circles 600→~300 px).
 
 ## Decisions (with reasons)
 - Album grid cells ask for the `grid` tier explicitly. The size heuristic (`size*2 >= 480 → hero`)
@@ -42,9 +59,7 @@ Waiting on the user to try the build on real hardware.
 
 ## Open questions
 - Whether the prefetch should be a Settings toggle (it downloaded ~180 MB for this library).
-- `allAlbums()` asks `getAlbumList2` for 500 albums and never pages: libraries above 500 albums
-  show only the first 500 on the Albums screen. Separate bug, not fixed here.
+- (fixed in 395fb7f) `allAlbums()` used to stop at 500 albums.
 
 ## Next concrete step
-User tries the branch build on real hardware; if Songs still stutters, run
-`sample Cassette 5 -file /tmp/songs.txt` on that machine while scrolling and read the main thread.
+Implement the memory options the user picks, then re-run `mem.sh`-style footprint steps in the VM.
