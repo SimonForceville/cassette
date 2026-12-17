@@ -368,8 +368,11 @@ final class ArtworkImageCache {
             // can time out) says nothing about the rest.
             return .failed
         }
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              Self.isImage(data) else {
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            return .failed
+        }
+        // Off the main actor: prefetch runs while the user scrolls.
+        guard await Task.detached(priority: .utility, operation: { Self.isImage(data) }).value else {
             return .failed
         }
         // A full clear while this was downloading: the cover would land in the emptied cache.

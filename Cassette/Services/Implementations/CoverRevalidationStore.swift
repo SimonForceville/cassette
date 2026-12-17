@@ -44,7 +44,7 @@ nonisolated enum CoverRevalidationOutcome: Equatable {
 /// records a baseline for every visible cover at once.
 @MainActor
 final class CoverRevalidationStore {
-    struct Entry: Codable, Equatable {
+    nonisolated struct Entry: Codable, Equatable, Sendable {
         var lastModified: String?
         var lastChecked: Date
     }
@@ -56,6 +56,8 @@ final class CoverRevalidationStore {
     private var entries: [String: Entry]
     private let fileURL: URL
     private var pendingSave: Task<Void, Never>?
+    /// The last background write, so writes (and the delete in `removeAll`) land in order.
+    private var writeTask: Task<Void, Never>?
 
     nonisolated init(fileURL: URL? = nil) {
         self.fileURL = fileURL ?? Self.defaultFileURL()
@@ -94,6 +96,14 @@ final class CoverRevalidationStore {
         pendingSave?.cancel()
         pendingSave = nil
         try? FileManager.default.removeItem(at: fileURL)
+        // Again after a background write still under way, or it would bring the old entries back.
+        if let previous = writeTask {
+            let url = fileURL
+            writeTask = Task.detached(priority: .utility) {
+                await previous.value
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
     }
 
     /// Writes any pending changes to disk immediately, bypassing the debounce. Tests use this to
@@ -110,17 +120,35 @@ final class CoverRevalidationStore {
         guard pendingSave == nil else { return }
         pendingSave = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
-            self?.saveNow()
-            self?.pendingSave = nil
+            guard let self, !Task.isCancelled else { return }
+            self.pendingSave = nil
+            self.saveInBackground()
+        }
+    }
+
+    /// Encodes and writes a snapshot off the main actor. The store holds an entry per cover, and
+    /// encoding a few thousand of them took ~40 ms on the main thread every two seconds while
+    /// covers were arriving — a dropped frame right in the middle of a scroll.
+    private func saveInBackground() {
+        let snapshot = entries
+        let url = fileURL
+        let previous = writeTask
+        writeTask = Task.detached(priority: .utility) {
+            await previous?.value
+            Self.write(snapshot, to: url)
         }
     }
 
     private func saveNow() {
+        Self.write(entries, to: fileURL)
+    }
+
+    nonisolated private static func write(_ entries: [String: Entry], to url: URL) {
         do {
             try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(entries)
-            try data.write(to: fileURL, options: .atomic)
+            try data.write(to: url, options: .atomic)
         } catch {
             Logger.artworkCache.warning("[REVAL] could not persist revalidation store: \(error, privacy: .public)")
         }
