@@ -413,6 +413,7 @@ private struct ArtistLinkText: View {
             .pointerStyle(.link)
             .onTapGesture(perform: action)
             .accessibilityAddTraits(.isLink)
+            .songTableClickTarget()
     }
 }
 #endif

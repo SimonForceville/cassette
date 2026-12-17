@@ -20,7 +20,13 @@ Implemented, unit-tested (full suite green, new suites `ArtworkLocalCacheTests` 
   is the limit there, so the VM cannot show what the Songs list costs on real hardware.
 Album list paging fixed (`allAlbums` pages past 500).
 
-Memory research done, no memory fix implemented yet — waiting on the user's choice.
+Memory round: the user picked A1 (native table for Songs), B1 (64 MB cover cache) and B2 (decode at
+drawn size). All three are implemented (see Decisions), full suite green (1106 passed, 1 skipped),
+and clicked through in the VM: select, ⇧/⌘-click, double-click plays, one- and multi-row context
+menus, rating stars, artist link, A–Z bar, arrow keys, Back restores scroll and selection.
+Footprint after the same browse script, main → before this round → now (MB): Albums scrolled
+541 → 804 → 420, Artists 414 → 767 → 238, Songs 630 → 994 → 357, Songs scrolled 747 → 1021 → 379,
+Home after 30 s 485 → 924 → 375. Research numbers below.
 Footprint (`footprint -p Cassette`) in the VM after a fixed browse script, main → branch:
 Albums scrolled 541 → 804 MB, Songs 630 → 994 MB, Home after 30 s 485 → 924 MB. Findings:
 - Every decoded cover costs twice: `CG raster data` and `CoreAnimation` grow in lockstep (the
@@ -32,7 +38,7 @@ Albums scrolled 541 → 804 MB, Songs 630 → 994 MB, Home after 30 s 485 → 92
 - Songs screen: `heap` shows SwiftUI materialising a view value, closures, environment boxes and
   `ForEachState` for all 10,599 rows (~150–200 MB), versus ~35 MB of actual song data.
 
-## Options put to the user
+## Options put to the user (picked: A1, B1, B2)
 - Songs: (A1) native NSTableView with cell reuse; (A2) SwiftUI `Table`; (A3) slim the List rows.
 - Images: (B1) cap back to ≤120 MB (64 suggested); (B2) decode at the size actually drawn
   (rows 240→~96 px, artist circles 600→~300 px).
@@ -57,9 +63,24 @@ Albums scrolled 541 → 804 MB, Songs 630 → 994 MB, Home after 30 s 485 → 92
 - The cover revalidation store encodes and writes off the main actor: a sample showed its JSON
   encode taking ~40 ms on the main thread every 2 s while covers arrived.
 
+- (B1) The macOS cover cache is 64 MB, not 320: caps of 32/64/120 MB all ended an album scroll
+  near ~410 MB, 320 MB near ~800 MB; covers that fall out re-decode from disk in ~3 ms.
+- (B2) Two decode-only tiers, `row` (96 px on macOS, 144 on iOS) and `card` (320 px, macOS
+  artist circles). They read the `thumb` and `grid` files (`ArtworkTier.fileTier`), so they add
+  no download and no disk file; only RAM shrinks (a 44pt row held 7x the pixels it showed).
+- (A1) The macOS Songs screen is an `NSTableView` (`SongTableView.swift`) whose reused cells host
+  the SwiftUI `SongRow`. The SwiftUI List kept view state for all 10.6k rows. The table owns the
+  mouse (select, double-click/Return to play, drag); the artist link and rating stars mark
+  themselves with `songTableClickTarget()` so their clicks reach SwiftUI. Right-click opens the
+  row's SwiftUI menu (`SongSelectionMenu`, shared with the other song lists). The Play/Shuffle
+  and column headers sit above the table instead of scrolling with it. iOS keeps its List.
+  The row's `NSHostingView` refuses first responder: taking focus swallowed the first click on
+  a star or the artist link.
+
 ## Open questions
 - Whether the prefetch should be a Settings toggle (it downloaded ~180 MB for this library).
 - (fixed in 395fb7f) `allAlbums()` used to stop at 500 albums.
 
 ## Next concrete step
-Implement the memory options the user picks, then re-run `mem.sh`-style footprint steps in the VM.
+Have the user try the build on the Air (drag from the Songs table onto a sidebar playlist was not
+tested in the VM), then `/handoff`: merge into main, `cassette-build`, ask before `cassette-copy-to-air`.

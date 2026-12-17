@@ -95,12 +95,17 @@ nonisolated enum SongDrag {
     private static let registry = Mutex<[String: DisplayableSong]>([:])
 
     static func itemProvider(for song: DisplayableSong) -> NSItemProvider {
+        NSItemProvider(object: pasteboardString(for: song) as NSString)
+    }
+
+    /// Registers `song` for the drop side and returns the string that stands for it.
+    static func pasteboardString(for song: DisplayableSong) -> String {
         registry.withLock { registry in
             // Only ever needs the songs of the drag in flight; keep it from growing forever.
             if registry.count > 2_000 { registry.removeAll() }
             registry[song.id] = song
         }
-        return NSItemProvider(object: (prefix + song.id) as NSString)
+        return prefix + song.id
     }
 
     static func songs(from items: [String]) -> [DisplayableSong] {
@@ -236,7 +241,7 @@ private struct RowsFingerprint: Equatable {
     }
 }
 
-private struct SongBatch: Identifiable {
+struct SongBatch: Identifiable {
     let id = UUID()
     let songs: [DisplayableSong]
 }
@@ -256,7 +261,6 @@ private struct SongListSelection: ViewModifier {
     @State private var pendingRemoval: Set<Int>?
     @FocusState private var isListFocused: Bool
 
-    private var isOnline: Bool { container?.serverState.isOnline == true }
 
     func body(content: Content) -> some View {
         content
@@ -279,7 +283,16 @@ private struct SongListSelection: ViewModifier {
             }
             .onDisappear { if isListFocused { SongListSelectAll.handler = nil } }
             .contextMenu(forSelectionType: Int.self) { indices in
-                menu(for: indices)
+                SongSelectionMenu(
+                    songs: songs,
+                    indices: indices,
+                    playbackSource: playbackSource,
+                    onRemove: onRemove.map { _ in { requestRemoval($0) } },
+                    onRemoveOne: onRemove,
+                    onDownload: onDownload,
+                    onRemoveDownload: onRemoveDownload,
+                    onAddToPlaylist: { batchToAdd = SongBatch(songs: $0) }
+                )
             } primaryAction: { indices in
                 primaryAction(indices)
             }
@@ -340,26 +353,44 @@ private struct SongListSelection: ViewModifier {
             perform: { requestRemoval(indices) }
         )
     }
+}
 
-    @ViewBuilder
-    private func menu(for indices: Set<Int>) -> some View {
-        let picked = songs(at: indices)
+/// The context menu of a selection of song rows: the single-song menu for one row, batch
+/// actions for several. Shared by the SwiftUI lists and the Songs table.
+struct SongSelectionMenu: View {
+    let songs: [DisplayableSong]
+    let indices: Set<Int>
+    var playbackSource: PlaybackSource? = nil
+    /// Removes several rows from the playlist (asking first); nil outside a playlist.
+    var onRemove: ((Set<Int>) -> Void)? = nil
+    /// Removes one row at once, as the single-song menu always did.
+    var onRemoveOne: ((Set<Int>) -> Void)? = nil
+    var onDownload: ((String) -> Void)? = nil
+    var onRemoveDownload: ((String) -> Void)? = nil
+    let onAddToPlaylist: ([DisplayableSong]) -> Void
+
+    @Environment(\.appContainer) private var container
+
+    private var isOnline: Bool { container?.serverState.isOnline == true }
+
+    var body: some View {
+        let picked = indices.sorted().compactMap { songs.indices.contains($0) ? songs[$0] : nil }
         if picked.count == 1, let song = picked.first, let index = indices.first {
             SongContextMenuItems(
                 song: song,
                 isFavorite: container?.favoritesService.isFavorite(itemType: .song, itemId: song.id) ?? false,
                 onDownload: song.isDownloaded ? nil : onDownload.map { download in { download(song.id) } },
                 onRemoveDownload: song.isDownloaded ? onRemoveDownload.map { remove in { remove(song.id) } } : nil,
-                onRemoveFromPlaylist: onRemove.map { remove in { remove([index]) } },
-                onAddToPlaylist: { batchToAdd = SongBatch(songs: [$0]) }
+                onRemoveFromPlaylist: onRemoveOne.map { remove in { remove([index]) } },
+                onAddToPlaylist: { onAddToPlaylist([$0]) }
             )
         } else if picked.count > 1 {
-            multiSongMenu(picked, indices: indices)
+            multiSongMenu(picked)
         }
     }
 
     @ViewBuilder
-    private func multiSongMenu(_ picked: [DisplayableSong], indices: Set<Int>) -> some View {
+    private func multiSongMenu(_ picked: [DisplayableSong]) -> some View {
         Button {
             Task { try? await container?.playerService.play(tracks: picked, startIndex: 0, source: playbackSource) }
         } label: {
@@ -381,7 +412,7 @@ private struct SongListSelection: ViewModifier {
         Divider()
 
         Button {
-            batchToAdd = SongBatch(songs: picked)
+            onAddToPlaylist(picked)
         } label: {
             Label("Add to Playlist...", systemImage: "music.note.list")
         }
@@ -390,7 +421,7 @@ private struct SongListSelection: ViewModifier {
         if onRemove != nil {
             Divider()
             Button(role: .destructive) {
-                requestRemoval(indices)
+                onRemove?(indices)
             } label: {
                 Label("Remove from Playlist", systemImage: "minus.circle")
             }
@@ -429,6 +460,7 @@ private struct SongListSelection: ViewModifier {
         .disabled(!isOnline)
     }
 }
+
 // MARK: - Select All
 
 /// ⌘A in a song list, done by Cassette rather than by the List.
