@@ -370,7 +370,7 @@ struct SongsListView: View {
 /// downloaded state live. This is the mechanism the album and playlist detail views use; like
 /// the playlist one — and unlike the album's, which can key on an album id — a flat library
 /// list has nothing to filter on but the server.
-private struct SongsListRows: View {
+struct SongsListRows: View {
     let songs: [DisplayableSong]
     #if os(macOS)
     /// Aligned with `songs`; may briefly lag it, so rows past its end show blank cells.
