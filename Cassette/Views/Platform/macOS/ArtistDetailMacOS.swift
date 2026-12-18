@@ -51,6 +51,16 @@ struct ArtistDetailMacOS: View {
     @AppStorage("cassette.albumSort") private var albumSort: AlbumSort = .recentlyAdded
     /// Discography layout: false = 2-row horizontal scroll (default), true = vertical grid.
     @AppStorage("cassette.artistAlbumsGrid") private var artistAlbumsGrid = false
+    /// Albums or Songs under the biography, remembered across artists.
+    @AppStorage("cassette.artistSection") private var section: ArtistPageSection = .albums
+    /// The Songs table's ordering on artist pages (Title A–Z by default: the view is for finding a song).
+    @AppStorage("cassette.artistSongSort") private var songSort: SongTableSort = .title
+    /// The Songs table's optional columns, shared with the library's Songs screen.
+    @AppStorage("cassette.songColumns") private var songColumnsStored = SongColumn.encode(SongColumn.defaultVisible)
+    /// The Songs view's rows; made the first time it is shown.
+    @State private var songsHolder = ViewModelHolder<ArtistSongsModel>()
+    /// Selected song rows, as positions in the songs model's `songs`.
+    @State private var selectedRows: Set<Int> = []
 
     private var effectiveCoverArtId: String? { vm?.artist?.coverArt ?? coverArtId }
 
@@ -78,22 +88,36 @@ struct ArtistDetailMacOS: View {
         }
     }
 
+    @ViewBuilder
     private func artistContent(_ vm: ArtistDetailViewModel) -> some View {
+        if section == .songs, let songs = songsModel {
+            songsContent(vm, songs: songs)
+        } else {
+            albumsContent(vm)
+        }
+    }
+
+    /// Biography — a 3-line skeleton while it loads, then the bio fades in (or collapses if none).
+    @ViewBuilder
+    private func biographySection(_ vm: ArtistDetailViewModel) -> some View {
+        if vm.isLoadingArtistInfo {
+            ArtistBioSkeleton()
+                .padding(.horizontal, 32)
+                .transition(.opacity)
+        } else if let bio = vm.biography {
+            ArtistBioView(bio: bio, lastFmURL: vm.lastFmURL)
+                .padding(.horizontal, 32)
+                .transition(.opacity)
+        }
+    }
+
+    private func albumsContent(_ vm: ArtistDetailViewModel) -> some View {
         let albums = vm.artist?.album ?? []
         return ScrollView {
             VStack(alignment: .leading, spacing: 32) {
                 heroSection(vm: vm)
 
-                // Biography — a 3-line skeleton while it loads, then the bio fades in (or collapses if none).
-                if vm.isLoadingArtistInfo {
-                    ArtistBioSkeleton()
-                        .padding(.horizontal, 32)
-                        .transition(.opacity)
-                } else if let bio = vm.biography {
-                    ArtistBioView(bio: bio, lastFmURL: vm.lastFmURL)
-                        .padding(.horizontal, 32)
-                        .transition(.opacity)
-                }
+                biographySection(vm)
 
                 if !albums.isEmpty {
                     albumsGridSection(albums)
@@ -127,8 +151,7 @@ struct ArtistDetailMacOS: View {
     private func albumsGridSection(_ albums: [AlbumID3]) -> some View {
         VStack(alignment: .leading, spacing: CassetteSpacing.s) {
             HStack {
-                Text("Albums")
-                    .font(.cassetteSectionTitle)
+                sectionPicker
                 Spacer()
                 AlbumSortMenu(sort: $albumSort)
                 Button {
@@ -167,6 +190,156 @@ struct ArtistDetailMacOS: View {
             }
         }
         .padding(.bottom, 16)
+    }
+
+    // MARK: - Albums | Songs
+
+    private var sectionPicker: some View {
+        Picker("Show", selection: $section) {
+            Text("Albums").tag(ArtistPageSection.albums)
+            Text("Songs").tag(ArtistPageSection.songs)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .help("Show the artist's albums, or all their songs in one list")
+    }
+
+    private var songsModel: ArtistSongsModel? {
+        songsHolder.resolve {
+            guard let c = container else { return nil }
+            return ArtistSongsModel(
+                libraryService: c.libraryService,
+                downloadService: c.downloadService,
+                toastService: c.toastService,
+                serverState: c.serverState
+            )
+        }
+    }
+
+    // MARK: - Songs
+
+    /// The page as one list, so the songs behave like every other song list (select, double-click
+    /// to play, context menu, drag to a playlist) while the header and biography scroll with them.
+    private func songsContent(_ vm: ArtistDetailViewModel, songs: ArtistSongsModel) -> some View {
+        let rows = songs.songs
+        let albums = vm.artist?.album ?? []
+        return List(selection: $selectedRows) {
+            VStack(alignment: .leading, spacing: 32) {
+                heroSection(vm: vm)
+                biographySection(vm)
+                songsHeader(songs)
+            }
+            .animation(.easeInOut(duration: 0.35), value: vm.isLoadingArtistInfo)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+
+            if rows.isEmpty {
+                songsPlaceholder(vm, songs: songs)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            } else if let serverId = container?.serverState.activeServer?.id {
+                Section {
+                    ArtistSongRows(
+                        songs: rows,
+                        columnValues: songs.columns,
+                        visibleColumns: visibleColumns,
+                        serverId: serverId,
+                        downloadingIds: songs.downloadingIds,
+                        onTap: { play(rows, at: $0) },
+                        onRate: { index, rating in Task { await songs.setRating(rating, at: index) } },
+                        onDownload: { id in Task { await songs.downloadSong(id: id) } },
+                        onRemoveDownload: { id in Task { await songs.removeDownload(id: id) } }
+                    )
+                    .listRowInsets(EdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 24))
+                } header: {
+                    SongTableHeader(visible: visibleColumnsBinding, sort: $songSort)
+                        .padding(.horizontal, 24)
+                }
+            }
+
+            if vm.isLoadingSimilarArtists || !vm.similarArtists.isEmpty {
+                similarArtistsSection(vm: vm)
+                    .padding(.top, 24)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .songListSelection(
+            songs: rows,
+            selection: $selectedRows,
+            onPlay: { play(rows, at: $0) },
+            onDownload: { id in Task { await songs.downloadSong(id: id) } },
+            onRemoveDownload: { id in Task { await songs.removeDownload(id: id) } }
+        )
+        .onChange(of: songs.listRevision) { selectedRows = [] }
+        .onChange(of: songSort) { _, sort in songs.changeSort(sort) }
+        // Starts once the discography is known, again when it changes (a reload found a new album).
+        .task(id: SongsLoadKey(albumIds: albums.map(\.id), isOffline: vm.isOffline)) {
+            guard !albums.isEmpty else { return }
+            await songs.load(albums: albums, offlineSongs: vm.isOffline ? vm.offlineTracks : nil, sort: songSort)
+        }
+        .refreshable {
+            await vm.load()
+            await songs.load(albums: vm.artist?.album ?? [], offlineSongs: vm.isOffline ? vm.offlineTracks : nil,
+                             sort: songSort, force: true)
+        }
+    }
+
+    private func songsHeader(_ songs: ArtistSongsModel) -> some View {
+        HStack(spacing: CassetteSpacing.s) {
+            sectionPicker
+            if !songs.songs.isEmpty {
+                Text("\(songs.songs.count) songs")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            if songs.isLoading && !songs.songs.isEmpty {
+                ProgressView().controlSize(.small)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 32)
+    }
+
+    @ViewBuilder
+    private func songsPlaceholder(_ vm: ArtistDetailViewModel, songs: ArtistSongsModel) -> some View {
+        Group {
+            if let error = songs.error {
+                EmptyStateView(
+                    systemImage: "exclamationmark.triangle",
+                    title: "Unable to Load Songs",
+                    subtitle: LocalizedStringKey(error.displayMessage),
+                    action: error.retryAction {
+                        Task {
+                            await songs.load(albums: vm.artist?.album ?? [], offlineSongs: nil, sort: songSort, force: true)
+                        }
+                    }
+                )
+            } else if (songs.hasLoaded && !songs.isLoading) || (vm.artist != nil && !vm.isLoading && (vm.artist?.album ?? []).isEmpty) {
+                Text("No songs")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+    }
+
+    private var visibleColumns: [SongColumn] { SongColumn.decode(songColumnsStored) }
+
+    private var visibleColumnsBinding: Binding<[SongColumn]> {
+        Binding(get: { visibleColumns }, set: { songColumnsStored = SongColumn.encode($0) })
+    }
+
+    private func play(_ songs: [DisplayableSong], at index: Int) {
+        Task { try? await container?.playerService.play(tracks: songs, startIndex: index) }
     }
 
     // MARK: - Similar Artists
@@ -385,5 +558,15 @@ struct ArtistDetailMacOS: View {
         }
         .cassetteSharedBackgroundVisibility(.hidden)
     }
+}
+/// What the area under an artist's biography shows. String-backed for `@AppStorage`.
+enum ArtistPageSection: String {
+    case albums, songs
+}
+
+/// When the Songs view must read the albums again.
+private struct SongsLoadKey: Equatable {
+    let albumIds: [String]
+    let isOffline: Bool
 }
 #endif
