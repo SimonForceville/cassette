@@ -50,6 +50,12 @@ nonisolated struct LibraryAgentClient: Sendable {
                          request("POST", ["acquisitions"], body: ["candidateId": candidateId], config: config)).jobId
     }
 
+    /// The full release of a library album, each track marked as in the library, on its way or
+    /// missing. Its candidate goes to `startAcquisition` to fetch what is missing.
+    func albumCompletion(albumId: String, config: LibraryAgentConfig) async throws -> LibraryAgentAlbumCompletion {
+        try await decode(LibraryAgentAlbumCompletion.self, request("GET", ["albums", albumId, "completion"], config: config))
+    }
+
     /// Asks for a playlist seeded by `songId`; returns the job to follow.
     func playlistFromSong(songId: String, size: Int? = nil, config: LibraryAgentConfig) async throws -> String {
         var body: [String: AgentBodyValue] = ["songId": AgentBodyValue(songId)]

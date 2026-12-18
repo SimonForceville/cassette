@@ -59,6 +59,10 @@ final class LibraryAgentService {
         try await client.startAcquisition(candidateId: candidateId, config: requireConfig())
     }
 
+    func albumCompletion(albumId: String) async throws -> LibraryAgentAlbumCompletion {
+        try await client.albumCompletion(albumId: albumId, config: requireConfig())
+    }
+
     func playlistFromSong(songId: String) async throws -> String {
         try await client.playlistFromSong(songId: songId, config: requireConfig())
     }
