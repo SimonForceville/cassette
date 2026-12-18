@@ -30,15 +30,16 @@ struct ArtworkTierTests {
 
     @Test("Tiers grow strictly, so the cheapest adequate one is always the lowest")
     func tiersAreOrdered() {
-        #expect(ArtworkTier.thumb.decodePixels < ArtworkTier.grid.decodePixels)
-        #expect(ArtworkTier.grid.decodePixels < ArtworkTier.hero.decodePixels)
+        let pixels = ArtworkTier.allCases.map(\.decodePixels)
+        #expect(pixels == pixels.sorted())
+        #expect(Set(pixels).count == pixels.count)
     }
 
     @Test("Every tier is reachable from allCases")
     func allCasesIsComplete() {
         // Cache invalidation iterates allCases to drop stale copies. A tier missing from it
         // would leave a changed cover showing its old artwork at that size only.
-        #expect(Set(ArtworkTier.allCases) == Set([.thumb, .grid, .hero]))
+        #expect(Set(ArtworkTier.allCases) == Set([.row, .thumb, .card, .grid, .hero]))
     }
 
     @Test("A full cache of any one tier stays under the 120 MB budget")
@@ -60,7 +61,7 @@ struct ArtworkTierTests {
 
     @Test("Larger tiers are listed cheapest first, so a thumb rides a grid and not a hero")
     func largerTiersAreCheapestFirst() {
-        #expect(ArtworkTier.thumb.largerTiers == [.grid, .hero])
+        #expect(ArtworkTier.thumb.largerTiers == [.card, .grid, .hero])
         #expect(ArtworkTier.grid.largerTiers == [.hero])
     }
 
@@ -75,6 +76,36 @@ struct ArtworkTierTests {
             #expect(!tier.largerTiers.contains(tier))
         }
     }
+
+    @Test("Decode-only tiers read an existing file tier, so they add no download")
+    func decodeTiersRideFileTiers() {
+        #expect(ArtworkTier.fileTiers == [.thumb, .grid, .hero])
+        #expect(ArtworkTier.row.fileTier == .thumb)
+        #expect(ArtworkTier.card.fileTier == .grid)
+        for tier in ArtworkTier.allCases {
+            #expect(ArtworkTier.fileTiers.contains(tier.fileTier))
+            // Never decoded larger than the file it comes from.
+            #expect(tier.decodePixels <= tier.fileTier.decodePixels)
+        }
+        #expect(ArtworkTier.row.largerFileTiers == [.grid, .hero])
+        #expect(ArtworkTier.card.largerFileTiers == [.hero])
+    }
+
+    @Test("A row decodes no more than a 44pt row shows")
+    func rowTierFitsARow() {
+        #expect(CoverArtView.tier(forSize: 88) == .row)
+        #expect(ArtworkTier.row.decodePixels >= 88)
+        #expect(ArtworkTier.row.decodePixels < ArtworkTier.thumb.decodePixels / 2)
+    }
+
+    #if os(macOS)
+    @Test("An artist circle on a Mac decodes at card size, not grid")
+    func artistCircleUsesCard() {
+        #expect(CoverArtView.tier(forSize: 280) == .card)
+        #expect(ArtworkTier.card.decodePixels >= 300)   // 150pt circle at @2x
+        #expect(CoverArtView.tier(forSize: 360) == .grid)
+    }
+    #endif
 }
 
 /// Locks the resampling used to serve a small request from a bigger cached image.

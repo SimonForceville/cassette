@@ -25,6 +25,8 @@ struct SongRow: View {
     var isDownloading: Bool = false
     var onRemoveFromPlaylist: (() -> Void)? = nil
     var onAddToPlaylist: ((DisplayableSong) -> Void)? = nil
+    /// The cover to show instead of the track's own (the Songs list passes the album's).
+    var coverArtOverride: String? = nil
     #if os(macOS)
     /// The Songs table's optional columns; nil everywhere else.
     var columns: SongRowColumns? = nil
@@ -41,8 +43,9 @@ struct SongRow: View {
     private var songNavigation: SongNavigation { SongNavigation(push: pushHomeDestination) }
     #endif
 
-    init(song: DisplayableSong, index: Int, showCoverArt: Bool = false, showArtist: Bool = true, isFavorite: Bool = false, titleColor: Color = .primary, secondaryColor: Color = .secondary, onDownload: (() -> Void)? = nil, onRemoveDownload: (() -> Void)? = nil, isDownloading: Bool = false, onRemoveFromPlaylist: (() -> Void)? = nil, onAddToPlaylist: ((DisplayableSong) -> Void)? = nil) {
+    init(song: DisplayableSong, index: Int, showCoverArt: Bool = false, showArtist: Bool = true, isFavorite: Bool = false, titleColor: Color = .primary, secondaryColor: Color = .secondary, onDownload: (() -> Void)? = nil, onRemoveDownload: (() -> Void)? = nil, isDownloading: Bool = false, onRemoveFromPlaylist: (() -> Void)? = nil, onAddToPlaylist: ((DisplayableSong) -> Void)? = nil, coverArtOverride: String? = nil) {
         self.song = song
+        self.coverArtOverride = coverArtOverride
         self.index = index
         self.showCoverArt = showCoverArt
         self.showArtist = showArtist
@@ -58,9 +61,10 @@ struct SongRow: View {
 
     #if os(macOS)
     /// A row of the Songs table, with its optional columns.
-    init(song: DisplayableSong, index: Int, isFavorite: Bool, columns: SongRowColumns, onDownload: (() -> Void)?, onRemoveDownload: (() -> Void)?, isDownloading: Bool) {
+    init(song: DisplayableSong, index: Int, isFavorite: Bool, columns: SongRowColumns, coverArtOverride: String? = nil, onDownload: (() -> Void)?, onRemoveDownload: (() -> Void)?, isDownloading: Bool) {
         self.init(song: song, index: index, showCoverArt: true, isFavorite: isFavorite, onDownload: onDownload, onRemoveDownload: onRemoveDownload, isDownloading: isDownloading)
         self.columns = columns
+        self.coverArtOverride = coverArtOverride
     }
     #endif
 
@@ -70,7 +74,7 @@ struct SongRow: View {
     private var rowContent: some View {
         HStack(spacing: CassetteSpacing.s) {
             if showCoverArt {
-                CoverArtCard(id: song.coverArtId ?? song.id, size: 44)
+                CoverArtCard(id: coverArtOverride ?? song.coverArtId ?? song.id, size: 44)
                     .overlay {
                         // Now-playing equalizer over the thumbnail (with a scrim) for the current track —
                         // restores the playing cue lost when rows switched to album thumbnails (showCoverArt).
@@ -188,9 +192,13 @@ struct SongRow: View {
         .animation(.easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
         #endif
+        #if !os(macOS)
+        // Only the iOS context-menu preview shows this image; macOS menus have no preview, and
+        // loading it anyway was a second cover task for every row a long list scrolls past.
         .task(id: song.id) {
-            coverImage = await artworkImageCache.load(coverArtId: song.coverArtId ?? song.id)
+            coverImage = await artworkImageCache.load(coverArtId: coverArtOverride ?? song.coverArtId ?? song.id)
         }
+        #endif
         #if os(macOS)
         .onAppear { PerfProbe.contentAppeared() }
         #endif
@@ -405,6 +413,7 @@ private struct ArtistLinkText: View {
             .pointerStyle(.link)
             .onTapGesture(perform: action)
             .accessibilityAddTraits(.isLink)
+            .songTableClickTarget()
     }
 }
 #endif

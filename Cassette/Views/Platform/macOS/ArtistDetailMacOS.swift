@@ -241,7 +241,7 @@ struct ArtistDetailMacOS: View {
                     .listRowBackground(Color.clear)
             } else if let serverId = container?.serverState.activeServer?.id {
                 Section {
-                    SongsListRows(
+                    ArtistSongRows(
                         songs: rows,
                         columnValues: songs.columns,
                         visibleColumns: visibleColumns,

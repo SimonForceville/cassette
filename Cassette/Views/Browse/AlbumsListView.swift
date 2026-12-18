@@ -60,7 +60,7 @@ struct AlbumsListView: View {
                 Logger.boot.error("🔴 AlbumsListView: container?.libraryService is nil — skipping")
                 return
             }
-            if viewModel == nil { viewModel = AlbumListViewModel(libraryService: svc) }
+            if viewModel == nil { viewModel = AlbumListViewModel(libraryService: svc, artworkCache: container?.artworkImageCache) }
             guard container?.serverState.isOnline == true else {
                 Logger.boot.notice("🟡 AlbumsListView: isOnline=false — skipping load")
                 return

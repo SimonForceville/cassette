@@ -19,7 +19,11 @@ struct AlbumGridCell: View {
     var body: some View {
         VStack(alignment: .leading, spacing: CassetteSpacing.s) {
             GeometryReader { geo in
-                CoverArtView(id: album.coverArt ?? album.id, size: Int(geo.size.width * 2))
+                // Always the grid tier. Derived from the width, any macOS cell over 240pt (most
+                // window sizes) asked for hero: 1200 px covers, 6x the pixels to download, have
+                // the server resize and decode, and only ~20 of them fit in RAM. 600 px already
+                // covers a 300pt cell at @2x and a 180pt cell at @3x.
+                CoverArtView(id: album.coverArt ?? album.id, size: Int(geo.size.width * 2), tier: .grid)
                     .frame(width: geo.size.width, height: geo.size.width)
                     .cassetteCoverStyle(cornerRadius: CassetteCornerRadius.standard)
             }

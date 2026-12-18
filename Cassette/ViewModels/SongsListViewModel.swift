@@ -46,6 +46,12 @@ final class SongsListViewModel {
     /// Bumped whenever `displaySongs` is replaced by a different list, so the view can drop a
     /// selection that was made in positions that no longer mean the same songs.
     private(set) var listRevision = 0
+    /// Each album's own cover id, by album id, so every row of an album shows one shared cover.
+    /// A track's own cover id is unique to that track on servers that serve embedded art (and
+    /// changes whenever the file's tags do), which made a library-sized list one server fetch
+    /// per row; the album's id is shared with the album grid and its prefetched files.
+    private(set) var albumCoverIds: [String: String] = [:]
+    private var albumCoversKey: SongsCacheKey?
 
     /// The whole ordered list; `displaySongs` is it, or the browser's part of it.
     private var fullDisplay: SongsDisplay = .empty
@@ -69,6 +75,7 @@ final class SongsListViewModel {
     private let toastService: ToastService
     private let serverState: ServerState
     private let cache: SongsLibraryCache
+    private let artworkCache: ArtworkImageCache?
 
     /// Pages fetched in parallel after the first. Enough to cut the wait, few enough to be gentle
     /// on a small self-hosted server.
@@ -84,13 +91,15 @@ final class SongsListViewModel {
         downloadService: any DownloadServiceProtocol,
         toastService: ToastService,
         serverState: ServerState,
-        cache: SongsLibraryCache
+        cache: SongsLibraryCache,
+        artworkCache: ArtworkImageCache? = nil
     ) {
         self.libraryService = libraryService
         self.downloadService = downloadService
         self.toastService = toastService
         self.serverState = serverState
         self.cache = cache
+        self.artworkCache = artworkCache
     }
 
     /// Shows the library, as fast as what is at hand allows:
@@ -120,6 +129,10 @@ final class SongsListViewModel {
         if key == nil || key != rawKey {
             // Another server or music folder (or none): what is on screen is a different library.
             resetList()
+        }
+        if albumCoversKey != key || force {
+            // Alongside the songs rather than after them: a cold library load takes seconds.
+            Task { await loadAlbumCovers(for: key) }
         }
 
         let entry: SongsLibraryCache.Entry?
@@ -165,6 +178,28 @@ final class SongsListViewModel {
         }
         guard generation == loadGeneration else { return }
         await refreshPendingDownloadCount()
+    }
+
+    /// Fetches the album list for its cover ids, and queues those covers for download to disk.
+    /// Best effort: on failure rows keep their own cover ids, as before.
+    private func loadAlbumCovers(for key: SongsCacheKey?) async {
+        guard let key else {
+            albumCoversKey = nil
+            albumCoverIds = [:]
+            return
+        }
+        albumCoversKey = key
+        guard let albums = try? await libraryService.allAlbums() else {
+            albumCoversKey = nil
+            return
+        }
+        guard albumCoversKey == key else { return }
+        var ids: [String: String] = [:]
+        for album in albums {
+            ids[album.id] = album.coverArt ?? album.id
+        }
+        if ids != albumCoverIds { albumCoverIds = ids }
+        artworkCache?.prefetch(albums.map { $0.coverArt ?? $0.id }, tier: .grid)
     }
 
     /// Re-sorts the already-loaded songs (no network) when the user changes the sort.

@@ -106,6 +106,7 @@ struct RatingStars: View {
             @unknown default: break
             }
         }
+        .songTableClickTarget()
     }
 }
 

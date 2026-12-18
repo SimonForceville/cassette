@@ -26,6 +26,11 @@ struct SongsListView: View {
     @State private var selectedRows: Set<Int> = []
     /// Count quoted by the warning — captured at tap time so the dialog can't show a stale number.
     @State private var downloadWarningCount = 0
+    #if os(macOS)
+    @State private var tableController = SongTableController()
+    /// Songs picked for "Add to Playlist…" from the table's context menu.
+    @State private var batchToAdd: SongBatch?
+    #endif
 
     var body: some View {
         Group {
@@ -64,7 +69,8 @@ struct SongsListView: View {
                     downloadService: container.downloadService,
                     toastService: container.toastService,
                     serverState: container.serverState,
-                    cache: container.songsLibraryCache
+                    cache: container.songsLibraryCache,
+                    artworkCache: container.artworkImageCache
                 )
             }
             #if os(macOS)
@@ -118,7 +124,7 @@ struct SongsListView: View {
                     .frame(height: 200)
                     Divider()
                 }
-                songList(vm)
+                songTable(vm)
             }
             #else
             songList(vm)
@@ -139,74 +145,29 @@ struct SongsListView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    #if !os(macOS)
     private func songList(_ vm: SongsListViewModel) -> some View {
         let songs = vm.displaySongs
         return ScrollViewReader { proxy in
-            SelectableSongsList(selection: $selectedRows) {
-                if vm.didTruncate {
-                    Text("Showing the first \(songs.count.formatted()) songs.")
-                        .font(.cassetteCaption)
-                        .foregroundStyle(.secondary)
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                }
-                if vm.isLoadingMore {
-                    // Only the first page is in so far; the rest is still arriving.
-                    HStack(spacing: CassetteSpacing.s) {
-                        ProgressView().controlSize(.small)
-                        Text("\(vm.loadedCount.formatted()) songs loaded…")
-                            .font(.cassetteCaption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                }
+            List {
+                listNotices(vm)
                 playShuffleHeader(vm, songs)
                 // The rows' @Query is keyed on the server id, so they wait for the active server
                 // rather than being built against a placeholder that matches nothing.
                 if let serverId = container?.serverState.activeServer?.id {
-                    #if os(macOS)
-                    Section {
-                        SongsListRows(
-                            songs: songs,
-                            columnValues: vm.displayColumns,
-                            visibleColumns: visibleColumns,
-                            serverId: serverId,
-                            downloadingIds: vm.downloadingIds,
-                            onTap: { play(songs, at: $0) },
-                            onRate: { index, rating in Task { await vm.setRating(rating, at: index) } },
-                            onDownload: { id in Task { await vm.downloadSong(id: id) } },
-                            onRemoveDownload: { id in Task { await vm.removeDownload(id: id) } }
-                        )
-                    } header: {
-                        SongTableHeader(visible: visibleColumnsBinding, sort: $songSort)
-                    }
-                    #else
                     SongsListRows(
                         songs: songs,
                         serverId: serverId,
+                        albumCoverIds: vm.albumCoverIds,
                         downloadingIds: vm.downloadingIds,
                         onTap: { play(songs, at: $0) },
                         onDownload: { id in Task { await vm.downloadSong(id: id) } },
                         onRemoveDownload: { id in Task { await vm.removeDownload(id: id) } }
                     )
-                    #endif
                 }
             }
             .listStyle(.plain)
-            #if os(macOS)
-            .songListSelection(
-                songs: songs,
-                selection: $selectedRows,
-                onPlay: { play(songs, at: $0) },
-                onDownload: { id in Task { await vm.downloadSong(id: id) } },
-                onRemoveDownload: { id in Task { await vm.removeDownload(id: id) } }
-            )
-            #endif
             .miniPlayerBottomMargin()
-            // Rows are selected by position; once the list under them changes (a refresh landed,
-            // the sort moved) those positions name other songs.
-            .onChange(of: vm.listRevision) { selectedRows = [] }
             // A new ordering starts at its top, not wherever the old one was scrolled to.
             .onChange(of: songSort) { proxy.scrollTo(Self.topRowId, anchor: .top) }
             .refreshable { await vm.load(sort: songSort, force: true) }
@@ -214,23 +175,110 @@ struct SongsListView: View {
                 Task { await vm.downloadAll() }
             }
             .safeAreaInset(edge: .trailing, spacing: 0) {
-                // The A–Z jump bar only makes sense when sorted by title.
-                if songSort == .title && songs.count >= 20 {
-                    // Letters and targets come precomputed from the view model: scanning the whole
-                    // library here ran on every render of a list that can hold 200k songs.
-                    AlphabetJumpBar(
-                        availableLetters: Set(vm.titleLetterIndex.keys),
-                        onLetterTap: { letter in
-                            if let index = vm.titleLetterIndex[letter] {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    proxy.scrollTo(index, anchor: .top)
-                                }
-                            }
-                        }
-                    )
-                    .padding(.trailing, 4)
+                jumpBar(vm, songs) { index in
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        proxy.scrollTo(index, anchor: .top)
+                    }
                 }
             }
+        }
+    }
+    #endif
+
+    #if os(macOS)
+    /// The library in a native table (see `SongTableView`): only the rows on screen exist. The
+    /// Play/Shuffle header and the column header stay above it.
+    private func songTable(_ vm: SongsListViewModel) -> some View {
+        let songs = vm.displaySongs
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: CassetteSpacing.xs) {
+                listNotices(vm)
+                playShuffleHeader(vm, songs)
+            }
+            .padding(.horizontal, CassetteSpacing.m)
+            SongTableHeader(visible: visibleColumnsBinding, sort: $songSort)
+                .padding(.leading, SongTableMetrics.leadingInset)
+                .padding(.trailing, SongTableMetrics.scrollerInset)
+            Divider()
+            // The rows' @Query is keyed on the server id, so they wait for the active server
+            // rather than being built against a placeholder that matches nothing.
+            if let serverId = container?.serverState.activeServer?.id {
+                SongsTable(
+                    songs: songs,
+                    revision: vm.listRevision,
+                    columnValues: vm.displayColumns,
+                    visibleColumns: visibleColumns,
+                    serverId: serverId,
+                    albumCoverIds: vm.albumCoverIds,
+                    downloadingIds: vm.downloadingIds,
+                    selection: $selectedRows,
+                    controller: tableController,
+                    onPlay: { play(songs, at: $0) },
+                    onPlaySongs: { picked in
+                        Task { try? await container?.playerService.play(tracks: picked, startIndex: 0) }
+                    },
+                    onRate: { index, rating in Task { await vm.setRating(rating, at: index) } },
+                    onDownload: { id in Task { await vm.downloadSong(id: id) } },
+                    onRemoveDownload: { id in Task { await vm.removeDownload(id: id) } },
+                    onAddToPlaylist: { batchToAdd = SongBatch(songs: $0) }
+                )
+            } else {
+                Spacer()
+            }
+        }
+        // Rows are selected by position; once the list under them changes (a refresh landed,
+        // the sort moved) those positions name other songs.
+        .onChange(of: vm.listRevision) { selectedRows = [] }
+        // A new ordering starts at its top, not wherever the old one was scrolled to.
+        .onChange(of: songSort) { tableController.scroll(toRow: 0) }
+        .bulkDownloadConfirmation(trackCount: downloadWarningCount, isPresented: $showDownloadWarning) {
+            Task { await vm.downloadAll() }
+        }
+        .sheet(item: $batchToAdd) { batch in
+            AddToPlaylistSheet(songs: batch.songs)
+        }
+        .safeAreaInset(edge: .trailing, spacing: 0) {
+            jumpBar(vm, songs) { tableController.scroll(toRow: $0) }
+        }
+    }
+    #endif
+
+    /// Notes above the songs while the library is still arriving, or was cut short.
+    @ViewBuilder
+    private func listNotices(_ vm: SongsListViewModel) -> some View {
+        if vm.didTruncate {
+            Text("Showing the first \(vm.displaySongs.count.formatted()) songs.")
+                .font(.cassetteCaption)
+                .foregroundStyle(.secondary)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+        }
+        if vm.isLoadingMore {
+            // Only the first page is in so far; the rest is still arriving.
+            HStack(spacing: CassetteSpacing.s) {
+                ProgressView().controlSize(.small)
+                Text("\(vm.loadedCount.formatted()) songs loaded…")
+                    .font(.cassetteCaption)
+                    .foregroundStyle(.secondary)
+            }
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    /// The A–Z jump bar; only when sorted by title, where the letters mean something.
+    @ViewBuilder
+    private func jumpBar(_ vm: SongsListViewModel, _ songs: [DisplayableSong], scrollTo: @escaping (Int) -> Void) -> some View {
+        if songSort == .title && songs.count >= 20 {
+            // Letters and targets come precomputed from the view model: scanning the whole
+            // library here ran on every render of a list that can hold 200k songs.
+            AlphabetJumpBar(
+                availableLetters: Set(vm.titleLetterIndex.keys),
+                onLetterTap: { letter in
+                    if let index = vm.titleLetterIndex[letter] { scrollTo(index) }
+                }
+            )
+            .padding(.trailing, 4)
         }
     }
 
@@ -370,14 +418,11 @@ struct SongsListView: View {
 /// downloaded state live. This is the mechanism the album and playlist detail views use; like
 /// the playlist one — and unlike the album's, which can key on an album id — a flat library
 /// list has nothing to filter on but the server.
-struct SongsListRows: View {
+#if !os(macOS)
+private struct SongsListRows: View {
     let songs: [DisplayableSong]
-    #if os(macOS)
-    /// Aligned with `songs`; may briefly lag it, so rows past its end show blank cells.
-    var columnValues: [SongColumnValues] = []
-    var visibleColumns: [SongColumn] = []
-    var onRate: (Int, Int) -> Void = { _, _ in }
-    #endif
+    /// Album id → the album's cover id; rows of an album show its cover rather than their own.
+    let albumCoverIds: [String: String]
     let downloadingIds: Set<String>
     let onTap: (Int) -> Void
     let onDownload: (String) -> Void
@@ -390,34 +435,17 @@ struct SongsListRows: View {
         Set(allFavorites.map(\.id))
     }
 
-    #if os(macOS)
-    init(
-        songs: [DisplayableSong],
-        columnValues: [SongColumnValues],
-        visibleColumns: [SongColumn],
-        serverId: UUID,
-        downloadingIds: Set<String>,
-        onTap: @escaping (Int) -> Void,
-        onRate: @escaping (Int, Int) -> Void,
-        onDownload: @escaping (String) -> Void,
-        onRemoveDownload: @escaping (String) -> Void
-    ) {
-        self.init(songs: songs, serverId: serverId, downloadingIds: downloadingIds, onTap: onTap, onDownload: onDownload, onRemoveDownload: onRemoveDownload)
-        self.columnValues = columnValues
-        self.visibleColumns = visibleColumns
-        self.onRate = onRate
-    }
-    #endif
-
     init(
         songs: [DisplayableSong],
         serverId: UUID,
+        albumCoverIds: [String: String],
         downloadingIds: Set<String>,
         onTap: @escaping (Int) -> Void,
         onDownload: @escaping (String) -> Void,
         onRemoveDownload: @escaping (String) -> Void
     ) {
         self.songs = songs
+        self.albumCoverIds = albumCoverIds
         self.downloadingIds = downloadingIds
         self.onTap = onTap
         self.onDownload = onDownload
@@ -450,23 +478,7 @@ struct SongsListRows: View {
         }
     }
 
-    @ViewBuilder
     private func row(song: DisplayableSong, index: Int, liveDownloaded: Bool, isDownloading: Bool, isFavorite: Bool) -> some View {
-        #if os(macOS)
-        SongRow(
-            song: song.withDownloaded(liveDownloaded),
-            index: index + 1,
-            isFavorite: isFavorite,
-            columns: SongRowColumns(
-                visible: visibleColumns,
-                values: columnValues.indices.contains(index) ? columnValues[index] : .empty,
-                onRate: { onRate(index, $0) }
-            ),
-            onDownload: (liveDownloaded || isDownloading) ? nil : { onDownload(song.id) },
-            onRemoveDownload: liveDownloaded ? { onRemoveDownload(song.id) } : nil,
-            isDownloading: isDownloading
-        )
-        #else
         SongRow(
             song: song.withDownloaded(liveDownloaded),
             index: index + 1,
@@ -474,8 +486,89 @@ struct SongsListRows: View {
             isFavorite: isFavorite,
             onDownload: (liveDownloaded || isDownloading) ? nil : { onDownload(song.id) },
             onRemoveDownload: liveDownloaded ? { onRemoveDownload(song.id) } : nil,
-            isDownloading: isDownloading
+            isDownloading: isDownloading,
+            coverArtOverride: song.albumId.flatMap { albumCoverIds[$0] }
         )
-        #endif
     }
 }
+#endif
+
+#if os(macOS)
+/// The table's live data: one `@Query` on `DownloadedTrack` and one on favourites drive every
+/// row's downloaded and favourite state, as in the album and playlist views.
+private struct SongsTable: View {
+    let songs: [DisplayableSong]
+    let revision: Int
+    let columnValues: [SongColumnValues]
+    let visibleColumns: [SongColumn]
+    let albumCoverIds: [String: String]
+    let downloadingIds: Set<String>
+    @Binding var selection: Set<Int>
+    let controller: SongTableController
+    let onPlay: (Int) -> Void
+    let onPlaySongs: ([DisplayableSong]) -> Void
+    let onRate: (Int, Int) -> Void
+    let onDownload: (String) -> Void
+    let onRemoveDownload: (String) -> Void
+    let onAddToPlaylist: ([DisplayableSong]) -> Void
+
+    @Query private var downloadedTracks: [DownloadedTrack]
+    @Query private var allFavorites: [FavoriteRecord]
+
+    init(
+        songs: [DisplayableSong],
+        revision: Int,
+        columnValues: [SongColumnValues],
+        visibleColumns: [SongColumn],
+        serverId: UUID,
+        albumCoverIds: [String: String],
+        downloadingIds: Set<String>,
+        selection: Binding<Set<Int>>,
+        controller: SongTableController,
+        onPlay: @escaping (Int) -> Void,
+        onPlaySongs: @escaping ([DisplayableSong]) -> Void,
+        onRate: @escaping (Int, Int) -> Void,
+        onDownload: @escaping (String) -> Void,
+        onRemoveDownload: @escaping (String) -> Void,
+        onAddToPlaylist: @escaping ([DisplayableSong]) -> Void
+    ) {
+        self.songs = songs
+        self.revision = revision
+        self.columnValues = columnValues
+        self.visibleColumns = visibleColumns
+        self.albumCoverIds = albumCoverIds
+        self.downloadingIds = downloadingIds
+        _selection = selection
+        self.controller = controller
+        self.onPlay = onPlay
+        self.onPlaySongs = onPlaySongs
+        self.onRate = onRate
+        self.onDownload = onDownload
+        self.onRemoveDownload = onRemoveDownload
+        self.onAddToPlaylist = onAddToPlaylist
+        let sid = serverId
+        _downloadedTracks = Query(filter: #Predicate<DownloadedTrack> { $0.serverId == sid })
+    }
+
+    var body: some View {
+        SongTableView(
+            songs: songs,
+            revision: revision,
+            columnValues: columnValues,
+            visibleColumns: visibleColumns,
+            albumCoverIds: albumCoverIds,
+            downloadedIds: Set(downloadedTracks.map(\.songId)),
+            downloadingIds: downloadingIds,
+            favoriteIds: Set(allFavorites.map(\.id)),
+            selection: $selection,
+            controller: controller,
+            onPlay: onPlay,
+            onPlaySongs: onPlaySongs,
+            onRate: onRate,
+            onDownload: onDownload,
+            onRemoveDownload: onRemoveDownload,
+            onAddToPlaylist: onAddToPlaylist
+        )
+    }
+}
+#endif

@@ -14,9 +14,11 @@ final class ArtistListViewModel {
     var error: UserFacingError?
 
     private let libraryService: any LibraryServiceProtocol
+    private let artworkCache: ArtworkImageCache?
 
-    init(libraryService: any LibraryServiceProtocol) {
+    init(libraryService: any LibraryServiceProtocol, artworkCache: ArtworkImageCache? = nil) {
         self.libraryService = libraryService
+        self.artworkCache = artworkCache
     }
 
     func load() async {
@@ -24,6 +26,9 @@ final class ArtistListViewModel {
         error = nil
         do {
             indexes = try await libraryService.artists()
+            // Every artist's picture to disk in the background, so scrolling the grid finds them
+            // locally. The grid tier also serves the list's small avatars from the same file.
+            artworkCache?.prefetch(indexes.flatMap(\.artist).map { $0.coverArt ?? $0.id }, tier: .grid)
         } catch {
             self.error = UserFacingError.from(error)
         }
